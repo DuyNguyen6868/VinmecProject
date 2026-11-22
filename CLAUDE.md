@@ -91,6 +91,12 @@ npm run eval:samples
 npm run eval
 ```
 
+Bộ hóa đơn mẫu **nhiều kiểu trình bày** để quét thử trong app (từng đơn hoặc Quét hàng loạt), kèm đáp án `DAP-AN.md`, nằm ở `eval/samples/hoa-don-thu/`:
+
+```
+npm run samples:invoices
+```
+
 Kết quả: `eval/results/<thời điểm>.md` (bảng tổng hợp) và `.json` (từng lần gọi). Tùy chọn: `npm run eval -- --only ocr`, `--provider gemini,qwen`, `--runs 2`, `--limit 5`. Mẫu thật (ảnh hóa đơn đã che thông tin, ghi âm của dược sĩ) đặt vào `eval/samples/ocr|stt/` theo hướng dẫn đầu file `tools/eval.mjs`; `eval/samples/` và `eval/results/` không lên git.
 
 Trong app: Khác → Cài đặt → thẻ AI → chọn "AI của app" rồi chọn **Nhà cung cấp OCR / giọng nói** (Tự động = theo `AI_OCR_PROVIDER` / `AI_STT_PROVIDER`; trống thì cái đầu tiên có khóa theo thứ tự OpenAI → Gemini → Qwen → tự cài). Bảng "độ chính xác theo nhà cung cấp" đo trên thao tác thật của dược sĩ.
@@ -156,7 +162,7 @@ Kèm theo: Tổng quan, Lịch sử bán (đối soát OH/SAP), Danh mục hàng
 
 ## 2. Chạy & kiểm tra
 
-- **Chạy:** xem bảng "Lệnh chạy nhanh" ở đầu file. Từ 20/11/2026 mở qua `file://` / trang tĩnh chỉ hiện màn "Cần máy chủ". Trang test `file://` cũ vẫn dùng được nếu gán sẵn `vmhub.session` **và** thay `VM.auth.me` bằng hàm giả trả `{status:200,data:{user:{…}}}` trước `app.js`; test đăng nhập thật thì chạy `SQLITE_FILE=<scratchpad>/t.db node tools/dev.mjs --port 8197 --no-open`, tạo tài khoản bằng `users.mjs` với cùng `SQLITE_FILE`, lái Chrome qua DevTools Protocol.
+- **Chạy:** xem bảng "Lệnh chạy nhanh" ở đầu file. Từ 20/11/2026 mở qua `file://` / trang tĩnh chỉ hiện màn "Cần máy chủ". Trang test `file://` cũ vẫn dùng được nếu gán sẵn `vmhub.session` **và** thay `VM.auth.me` bằng hàm giả trả `{status:200,data:{user:{…}}}` trước `app.js`; test đăng nhập thật thì chạy `DATABASE_URL= POSTGRES_URL= SQLITE_FILE=<scratchpad>/t.db node tools/dev.mjs --port 8197 --no-open`, tạo tài khoản bằng `users.mjs` với **cùng 3 biến đó**, lái Chrome qua DevTools Protocol. **Bắt buộc để trống `DATABASE_URL` / `POSTGRES_URL`:** `.env` trên máy này có `DATABASE_URL` của Neon (CSDL thật của bản Vercel) và `loadEnv` chỉ bỏ qua biến đã có sẵn trong môi trường, nên chỉ đặt `SQLITE_FILE` thì `users.mjs` / `dev.mjs` vẫn ghi vào CSDL thật (22/11/2026 đã lỡ `reset` tài khoản thật OCP2/TK01 như vậy). Từ đó `users.mjs` tự dừng nếu có `SQLITE_FILE` mà vẫn trỏ Postgres, và trên Postgres các lệnh `reset` / `disable` / `enable` / `role` / `facility` phải thêm `--yes`. Trước khi tạo tài khoản thử, xem dòng "Cơ sở dữ liệu" của `dev.mjs` phải là `SQLite <scratchpad>`. Muốn OCR mà không gọi AI thật: thêm `OPENAI_API_KEY= GEMINI_API_KEY= QWEN_API_KEY= LOCAL_AI_URL=http://127.0.0.1:<cổng>/v1` và chạy một máy chủ giả kiểu OpenAI (`/chat/completions`) trả JSON đáp án.
 - **Kiểm tra cú pháp:**
   ```bash
   for f in app/assets/js/core/*.js app/assets/js/modules/*.js app/assets/js/app.js; do node --check "$f"; done
@@ -321,6 +327,12 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
   - Trạng thái mã vay (`voucherStatus`): `cancelled` nếu mọi thuốc bị hủy; `settled` nếu mọi thuốc còn hiệu lực đã gạch; `partial` nếu có thuốc đã gạch (một phần hoặc đủ); `pending` nếu còn thuốc chưa xác nhận; còn lại `open`. Mã vay quá hạn khi có thuốc quá hạn.
   - Badge, rèm, Tổng quan, màn chọn nghiệp vụ đều đếm theo **mã vay**. File điều chuyển SAP vẫn mỗi thuốc 1 dòng.
 - **Sổ hóa đơn – quét mã trước:** form ghi tay mở ra với ô "Quét mã hóa đơn" (QR trên HĐĐT, chuỗi tra cứu, hoặc gõ số HĐ), chọn file XML, hoặc "Hàng về chưa có HĐ". Các trường khác khóa cho tới khi có một trong ba. Mã quét được điền số HĐ / ký hiệu / ngày / tổng (tô vàng); NCC đoán qua `sellerTax` của hóa đơn cũ. Sửa hóa đơn đã có thì không qua bước này.
+- **Quét hàng loạt** (Sổ hóa đơn → Quét hóa đơn → thẻ "Quét hàng loạt", `#/invoices/batch` mở lại kết quả): chọn nhiều ảnh / XML, cả thư mục (`webkitdirectory`, ẩn trên điện thoại) hoặc kéo thả; tối đa 40 file, file khác (PDF, .md…) bị bỏ qua và báo.
+  - **Thứ tự = tên file**, so số tự nhiên (`localeCompare(…, {numeric:true})`: 2 < 10). Mỗi file một ô kết quả cố định theo số thứ tự (`batch.items[n-1]`); đọc song song tối đa 2 ảnh khi `ocr:'app'` (1 khi máy chủ nội bộ) nhưng kết quả luôn ghi vào ô của chính file → không lẫn đơn. XML đọc trên máy.
+  - Lỗi tạm tự thử lại 1 lần (3 giây; 15 giây nếu nhà cung cấp báo hết hạn mức / gọi quá nhanh). Lỗi cấu hình / phiên đăng nhập (`FATAL`) dừng cả lô. Nút Dừng, Thử lại từng file, Quét tiếp. Đang quét: giữ màn hình sáng (`wakeLock`), hỏi trước khi rời trang; đóng hộp vẫn quét tiếp, xong thì `done` có nút "Xem kết quả".
+  - Mỗi dòng: ảnh nhỏ, NCC · số HĐ · ngày, số dòng, SL tổng, tổng tiền, kết quả. Cảnh báo: thiếu NCC / số HĐ, **trùng** HĐ trong sổ hoặc với đơn trước trong lô (cùng số HĐ bỏ số 0 đầu + cùng MST hoặc cùng tên NCC), tổng các dòng lệch tổng in. Đơn không có cảnh báo được tick sẵn.
+  - Chọn sổ OPD / IPD và ngày hàng về cho cả lô. **Đối chiếu lần lượt**: mở form ghi hóa đơn (`openEditor` với `opts.batch`) cho từng đơn theo thứ tự, "Lưu & sang đơn tiếp" / "Bỏ qua đơn này" / "Về danh sách"; bấm 1 dòng để xem riêng đơn đó. **Ghi thẳng N đơn** (có hỏi lại, nhắc đơn AI chưa đối chiếu): ghi theo thứ tự file, `createdAt` tăng dần từng ms → "Quyết toán ngày" ra đúng thứ tự. Lịch sử hóa đơn ghi `Quét hàng loạt – đơn k/N (tên file)`. Ghi thẳng **không** cộng vào `aiStats` (chưa có người đối chiếu).
+  - Kết quả chỉ nằm trong bộ nhớ (không vào localStorage, ảnh không lưu); F5 là mất. Người khác vào ca không thấy kết quả của người trước.
 - **Thống kê vay thuốc** (`modules/loan-stats.js`, `#/loanstats[/day|week|month]`, nút "Thống kê" ở màn đầu Sổ vay):
   - Gom theo **ngày** (14/30/60/90), **tuần** bắt đầu thứ Hai (8/12/26/52) hoặc **tháng** (6/12/24); lọc chiều vay theo kho nhận (`to`): Nhà thuốc vay = Y001, Kho nội trú vay = Y003.
   - Không tính dòng vay đã hủy. Số lượng quy về **ĐVT nhỏ nhất** (`qty × factor`); hàng ngoài danh mục gom theo tên.
@@ -507,6 +519,14 @@ Mức cảnh báo của `backup.status()`:
   - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools; các quyền trong giao diện (Cài đặt, hủy đơn) chỉ kiểm tra phía trình duyệt cho tới khi có backend chung (Phase 3).
 
 ## 8. Nhật ký thay đổi
+
+### 22/11/2026 – Quét hóa đơn hàng loạt + bộ hóa đơn mẫu nhiều kiểu (nhánh `Duy`)
+
+- **Quét hàng loạt** ở Sổ hóa đơn (xem §4): chọn nhiều ảnh / XML rồi chờ, kết quả xếp đúng thứ tự tên file, đối chiếu lần lượt hoặc ghi thẳng theo thứ tự.
+- **`npm run samples:invoices`** (`tools/make-invoice-samples.mjs`): 10 ảnh hóa đơn hư cấu, mỗi ảnh một kiểu (mẫu TT78 chuẩn, lô / HSD trong tên hàng, chiết khấu + số kiểu `1,250,000`, khổ ngang 10–12 dòng + HSD `dd/mm/yy`, phiếu bán hàng hẹp không VAT, song ngữ có ô QR, bản scan có dấu đỏ + chữ viết tay, chụp nghiêng, mờ tối, dòng khuyến mại giá 0 + 3 mức thuế) + 2 XML (1 mới, 1 trùng file 01) → `eval/samples/hoa-don-thu/` + `DAP-AN.md`; ảnh + đáp án cũng chép vào `eval/samples/ocr/k*.png/.json` để `npm run eval` chấm theo kiểu. 2 chữ số cuối số HĐ = số thứ tự file.
+- Kiểm tra: Chrome headless qua DevTools Protocol trên `dev.mjs` + SQLite tạm + máy chủ OCR giả (trả đáp án theo kích thước ảnh, trễ ngẫu nhiên 0,3–2,8 giây, file 09 lỗi lần đầu): 21/21 bước (chọn 13 file xáo trộn → xếp 01→12 + bỏ `DAP-AN.md`, ≤ 2 file chạy cùng lúc, số HĐ từng dòng khớp số thứ tự, #12 báo trùng #1 và không tick, tự thử lại #09, đối chiếu 1 → 2 → bỏ qua 3 → về danh sách, #12 đổi sang "trùng HĐ trong sổ", ghi thẳng 8 đơn đúng thứ tự `createdAt`, tổng tiền + SL tổng đúng, 390px không tràn ngang); không lỗi JS.
+- **AI thật trên 10 ảnh mẫu mới** (`gpt-4.1-mini`): lần đầu 97,3% số ô, quyết toán đúng 10/10, ~4,3 s/HĐ. Sai chủ yếu ở mẫu khổ ngang: lấy cột "Cộng" (đã gồm thuế) làm thành tiền, đảo ngày / tháng ở HSD `dd/mm/yy`. Thêm 2 quy tắc vào prompt OCR (`api/_prompt.js` + `PROMPT` trong `ai.js`): `amount` là thành tiền **chưa thuế**, ngày viết ngày trước tháng → 99,6% (2 lần chạy); còn sai ký hiệu HĐ của mẫu 02 và 1 HSD của mẫu 04. Bộ 30 ảnh cũ không đổi (98,0%).
+- **Sự cố + chốt chặn:** lúc test đã `reset` nhầm mật khẩu thật OCP2/TK01 trên Neon (mật khẩu Trưởng khoa đổi ngày 21/11 bị thay bằng mật khẩu tạm). Mật khẩu người dùng tự đổi trong app vẫn lưu vĩnh viễn (`pass_hash` + `pass_changed_at`), chỉ `reset` thay được. `users.mjs` thêm chốt chặn (xem §2).
 
 ### 21/11/2026 – Logo + tên mới "V-Pharma Hub" (nhánh `Duy`)
 

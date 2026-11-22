@@ -11,6 +11,7 @@
     "dev": "node tools/dev.mjs",
     "eval": "node tools/eval.mjs",
     "eval:samples": "node tools/make-samples.mjs",
+    "samples:invoices": "node tools/make-invoice-samples.mjs",
     "env:push": "node tools/env-push.mjs",
     "users": "node tools/users.mjs",
     "deploy": "npx --yes vercel deploy --prod"

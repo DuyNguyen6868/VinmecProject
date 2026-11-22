@@ -144,6 +144,8 @@ Quy tắc:
 - Chép đúng ký tự nhìn thấy trên ảnh. KHÔNG đoán, KHÔNG bịa. Ô không đọc được thì để "" (chữ) hoặc null (số).
 - supplier là ĐƠN VỊ BÁN HÀNG (không phải người mua). invoiceNo là "Số" hóa đơn, giữ nguyên số 0 ở đầu.
 - Số tiền / số lượng là số thuần (bỏ dấu chấm, dấu phẩy phân cách hàng nghìn). taxRate là phần trăm: 0, 5, 8 hoặc 10.
+- "amount" của dòng là THÀNH TIỀN CHƯA THUẾ (= số lượng × đơn giá − chiết khấu). Hóa đơn có thêm cột "Tiền thuế" / "Cộng" / "Thành tiền sau thuế" thì KHÔNG lấy các cột đó cho "amount".
+- Ngày ở Việt Nam viết NGÀY trước THÁNG: 06/08/29 hoặc 06-08-2029 là ngày 6 tháng 8 năm 2029 → "2029-08-06". Năm 2 chữ số → 20yy.
 - Mỗi dòng hàng là một phần tử trong "lines", giữ đúng thứ tự trên hóa đơn. Số lô / hạn dùng thường nằm trong tên hàng hoặc cột riêng.`;
 
   async function imageToDataUrl(file, max = 2000, q = 0.9) {

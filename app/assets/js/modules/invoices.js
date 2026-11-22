@@ -170,6 +170,7 @@
     document.addEventListener('keydown', key);
     draw();
     if (arg === 'scan') setTimeout(openScan, 30);
+    if (arg === 'batch') setTimeout(openBatch, 30);
     if (arg === 'new') setTimeout(() => openEditor(), 30);
     if (arg === 'qt') setTimeout(() => openDayCopy(), 30);
     return () => document.removeEventListener('keydown', key);
@@ -301,6 +302,9 @@
   function openEditor(id, opts = {}) {
     const src = id ? find(id) : null;
     const d = src ? JSON.parse(JSON.stringify(src)) : { id: '', book: f.book || 'OPD', receivedAt: VM.ymd(), supplier: '', invoiceNo: '', invoiceDate: VM.ymd(), refNo: '', prNo: '', poNo: '', itemCount: '', receivedBy: me(), pharmacyReceiver: '', subtotal: '', tax: '', total: '', lines: [], status: 'received', note: '' };
+    const bt = opts.batch || null; // đang đối chiếu một đơn trong lô "Quét hàng loạt"
+    if (bt) { d.book = bt.book; d.receivedAt = bt.receivedAt; }
+    let handled = false;
     let ocrOrig = null, hdrOrig = {};
     if (opts.prefill) {
       const pf = opts.prefill;
@@ -339,7 +343,9 @@
       </div>` : '';
 
     VM.ui.modal({
-      title: src ? (opts.receiveInvoice ? 'Cập nhật hóa đơn đã nhận' : 'Sửa hóa đơn') : 'Ghi hóa đơn / hàng về', sub: 'Các trường có <span class="req">*</span> là bắt buộc. Chi tiết dòng hàng là tùy chọn.', ic: 'file', size: 'xl', dismissable: false,
+      title: bt ? `Đối chiếu đơn ${bt.pos}/${bt.of}` : src ? (opts.receiveInvoice ? 'Cập nhật hóa đơn đã nhận' : 'Sửa hóa đơn') : 'Ghi hóa đơn / hàng về',
+      sub: bt ? `Quét hàng loạt · file <b>${esc(bt.file)}</b> · kiểm tra rồi lưu${bt.more ? ', app tự mở đơn tiếp theo' : ''}` : 'Các trường có <span class="req">*</span> là bắt buộc. Chi tiết dòng hàng là tùy chọn.', ic: 'file', size: 'xl', dismissable: false,
+      onClose: () => { if (bt && !handled) bt.onCancel(); },
       body: `${banner}${firstHtml}<div id="ivQT" class="${scanned ? '' : 'hidden'}"></div><fieldset class="form-grid lock-area" id="ivForm" ${scanned ? '' : 'disabled'}>
           <div class="c12" style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
             <div class="seg" id="ivBook"><button type="button" data-b="OPD">${icon('cart', 's')} Ngoại trú (OPD)</button><button type="button" data-b="IPD">${icon('package', 's')} Nội trú (IPD)</button></div>
@@ -373,7 +379,8 @@
           <div class="c12 alert bad hidden" id="ivErr"></div>
         </fieldset>
         <datalist id="ivCodes">${S().products.map(p => `<option value="${esc(p.code)}">${esc(p.name)}</option>`).join('')}</datalist>`,
-      foot: `<button class="btn" data-x>Hủy</button>${src ? '' : `<button class="btn tonal" data-more ${scanned ? '' : 'disabled'}>Lưu &amp; ghi tiếp</button>`}<button class="btn primary" data-ok ${scanned ? '' : 'disabled'}>${icon('check', 's')} Lưu hóa đơn</button>`,
+      foot: bt ? `<button class="btn" data-x>${icon('chevl', 's')} Về danh sách</button><button class="btn ghost" data-skip title="Không ghi đơn này vào sổ">Bỏ qua đơn này</button><button class="btn primary" data-ok>${icon('check', 's')} ${bt.more ? 'Lưu &amp; sang đơn tiếp' : 'Lưu hóa đơn'}</button>`
+        : `<button class="btn" data-x>Hủy</button>${src ? '' : `<button class="btn tonal" data-more ${scanned ? '' : 'disabled'}>Lưu &amp; ghi tiếp</button>`}<button class="btn primary" data-ok ${scanned ? '' : 'disabled'}>${icon('check', 's')} Lưu hóa đơn</button>`,
       onMount(el, close) {
         const q = s => el.querySelector(s);
         const setBook = b => { d.book = b; el.querySelectorAll('#ivBook [data-b]').forEach(x => x.classList.toggle('active', x.dataset.b === b)); q('#ivPharm').style.display = b === 'OPD' ? '' : 'none'; };
@@ -543,12 +550,16 @@
             VM.store.log('Sửa hóa đơn', 'Sổ hóa đơn', `${out.supplier} · ${out.invoiceNo}`, out.invoiceNo);
           }
           if (opts.source) histPush(out, opts.source === 'xml' ? 'Nhập từ file XML hóa đơn điện tử' : 'Đọc bằng OCR – đã đối chiếu và lưu');
+          if (bt) histPush(out, `Quét hàng loạt – đơn ${bt.pos}/${bt.of} (${bt.file})`);
+          handled = true;
           VM.store.save('invoice'); close();
           if ($('#iTable')) draw();
           if (src) VM.ui.done('Đã cập nhật hóa đơn'); else if (noInv) VM.ui.done('Đã ghi hàng về', 'Nhớ bổ sung hóa đơn khi NCC gửi'); else VM.ui.done('Đã ghi hóa đơn vào sổ');
           if (more) openEditor(null);
+          if (bt) bt.onSaved(out);
         };
         q('[data-x]').onclick = () => close();
+        if (bt) q('[data-skip]').onclick = () => { handled = true; close(); bt.onSkip(); };
         q('[data-ok]').onclick = () => save(false);
         if (q('[data-more]')) q('[data-more]').onclick = () => save(true);
       },
@@ -648,7 +659,14 @@
           <label class="scan-opt"><input type="file" accept="image/*" capture="environment" id="scImg" hidden>
             <span class="so-ic">${icon('scan', 'l')}</span><b>Chụp / ảnh scan hóa đơn giấy</b><span class="so-tag ${tag[0]}">${tag[1]}</span>
             <small>${where} Kết quả luôn phải đối chiếu trước khi lưu.</small></label>
+          ${target ? '' : `<div class="scan-opt wide" id="scBatchBox">
+            <span class="so-ic">${icon('layers', 'l')}</span>
+            <div class="sb-txt"><b>Quét hàng loạt</b><small>Chọn nhiều ảnh và / hoặc file XML (hoặc kéo thả vào đây) rồi chỉ cần chờ. App đọc lần lượt, kết quả xếp <b>đúng thứ tự tên file</b> (01, 02, … 10), sau đó đối chiếu từng đơn hoặc ghi thẳng vào sổ.</small></div>
+            <div class="sb-btns"><label class="btn primary"><input type="file" multiple accept="image/*,.xml,text/xml,application/xml" id="scBatch" hidden>${icon('upload', 's')} Chọn nhiều file</label>
+              <label class="btn hide-m"><input type="file" webkitdirectory id="scDir" hidden>${icon('folder', 's')} Chọn cả thư mục</label></div>
+          </div>`}
         </div>
+        ${!target && batch && batch.user === me() ? `<div class="alert info" style="margin-top:12px">${icon('layers', 's')}<span style="flex:1">Lần quét hàng loạt trước: <b>${batch.items.filter(x => x.status === 'ok').length}</b> đơn đã đọc chưa ghi${batch.running ? ' · đang quét' : ''}.</span><button class="btn sm" id="scResume">Mở lại kết quả</button></div>` : ''}
         <div id="scState" style="margin-top:14px"></div>`,
       foot: `<button class="btn" data-x>Đóng</button><button class="btn ghost" data-manual>${icon('edit', 's')} Nhập tay</button>`,
       onMount(el, close) {
@@ -662,6 +680,22 @@
           try { const data = VM.ai.parseXmlInvoice(await file.text()); VM.store.log('Nhập XML hóa đơn điện tử', 'Sổ hóa đơn', `${data.supplier} · ${data.invoiceNo}`); done(data, 'xml'); }
           catch (err) { fail(err.message); }
         };
+        const multi = async files => {
+          if (!files || !files.length) return;
+          if (batch && batch.items.some(x => x.status === 'ok' || x.status === 'run' || x.status === 'wait')
+            && !(await VM.ui.confirm({ title: 'Bắt đầu lô quét mới?', message: 'Kết quả quét hàng loạt trước còn đơn <b>chưa ghi vào sổ</b>. Quét lô mới sẽ bỏ các kết quả đó.', ok: 'Quét lô mới', danger: true }))) return;
+          if (batch) batch.stop = true;
+          close(); startBatch(files);
+        };
+        if (el.querySelector('#scBatch')) {
+          el.querySelector('#scBatch').onchange = e => multi(e.target.files);
+          el.querySelector('#scDir').onchange = e => multi(e.target.files);
+          const box = el.querySelector('#scBatchBox');
+          box.ondragover = e => { e.preventDefault(); box.classList.add('drag'); };
+          box.ondragleave = () => box.classList.remove('drag');
+          box.ondrop = e => { e.preventDefault(); box.classList.remove('drag'); multi(e.dataTransfer.files); };
+        }
+        if (el.querySelector('#scResume')) el.querySelector('#scResume').onclick = () => { close(); openBatch(); };
         el.querySelector('#scImg').onchange = async e => {
           const file = e.target.files[0]; if (!file) return;
           st.innerHTML = `<div class="alert info">${icon('hourglass', 's')}<span>${app ? 'Đang gửi ảnh cho AI đọc… (thường 10–30 giây)' : 'Đang đọc hóa đơn bằng mô hình nội bộ… (thường 10–60 giây tùy máy chủ)'}</span></div>`;
@@ -674,11 +708,237 @@
     });
   }
 
-  VM.invoices = { openEditor, openScan };
+  // ---------- Quét hàng loạt: chọn nhiều ảnh / file XML → đọc tự động → kết quả giữ ĐÚNG thứ tự file ----------
+  // Thứ tự = tên file (so số tự nhiên: 2 < 10). Mỗi file một ô kết quả cố định theo số thứ tự, đọc song song tối đa
+  // 2 ảnh (AI của app) nhưng kết quả luôn ghi vào ô của chính file đó → không bao giờ lẫn đơn này sang đơn khác.
+  // Ghi vào sổ cũng theo thứ tự file (giờ ghi sổ tăng dần) → "Quyết toán ngày" / Excel ra đúng thứ tự.
+  const BATCH_MAX = 40;
+  const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp)$/i;
+  let batch = null;
+  const isXmlFile = f => /\.xml$/i.test(f.name) || /\bxml\b/.test(f.type);
+  const isImgFile = f => /^image\//.test(f.type) || IMG_EXT.test(f.name);
+  const noZero = s => String(s || '').trim().replace(/^0+/, '');
+  const sameInv = (a, b) => !!(a.invoiceNo && b.invoiceNo && noZero(a.invoiceNo) === noZero(b.invoiceNo)
+    && ((a.sellerTax && b.sellerTax && a.sellerTax === b.sellerTax) || (a.supplier && b.supplier && VM.normalize(a.supplier) === VM.normalize(b.supplier))));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // Lỗi do cấu hình / phiên đăng nhập: các file sau cũng sẽ lỗi y hệt → dừng cả lô thay vì thử từng file
+  const FATAL = /đăng nhập|mật khẩu tạm|chỉ app|đã chặn|chưa cấu hình|chưa được cấu hình|chưa có khóa|không hợp lệ, đã bị thu hồi|không tồn tại với khóa|chỉ chạy trên bản vercel|máy chủ đã bật chưa|lỗi 40[134]/i;
+
+  function batchIssues(it) {
+    const out = [];
+    if (!['ok', 'saved', 'skip'].includes(it.status) || !it.data) return out;
+    const d = it.data;
+    if (!d.supplier) out.push({ lvl: 'bad', t: 'Thiếu NCC' });
+    if (!d.invoiceNo) out.push({ lvl: 'bad', t: 'Thiếu số HĐ' });
+    if (it.status === 'saved') return out;
+    const inBook = S().invoices.find(x => x.status !== 'cancelled' && sameInv(x, d));
+    const before = batch.items.find(x => x.n < it.n && ['ok', 'saved'].includes(x.status) && x.data && sameInv(x.data, d));
+    if (inBook) out.push({ lvl: 'bad', t: `Trùng HĐ đã có trong sổ (${VM.fmtDate(inBook.receivedAt)})` });
+    else if (before) out.push({ lvl: 'bad', t: `Trùng với đơn #${before.n}` });
+    if (d.lines.length && d.printedTotal) {
+      const calc = VM.store.calcInvoice({ lines: d.lines.map(l => Object.assign({}, l)) }).total;
+      if (Math.abs(calc - d.printedTotal) > Math.max(1000, d.printedTotal * 0.002)) out.push({ lvl: 'warn', t: `Tổng các dòng lệch tổng in ${num(calc - d.printedTotal)}` });
+    }
+    return out;
+  }
+  const canDirect = it => it.status === 'ok' && it.data && it.data.supplier && it.data.invoiceNo;
+  const picked = it => canDirect(it) && (it.pick != null ? it.pick : !batchIssues(it).length);
+  const batchTotal = d => d.lines.length ? VM.store.calcInvoice({ lines: d.lines.map(l => Object.assign({}, l)) }).total : (d.printedTotal || 0);
+
+  function startBatch(fileList) {
+    const all = Array.from(fileList || []);
+    const files = all.filter(f => isXmlFile(f) || isImgFile(f)).sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true, sensitivity: 'base' }));
+    const ignored = all.length - files.length;
+    if (!files.length) { VM.ui.toast(all.length ? 'Không có file ảnh hay XML hóa đơn nào trong số file đã chọn (PDF chưa hỗ trợ – chụp ảnh hoặc dùng file XML).' : 'Chưa chọn file nào', 'bad', 5000); return; }
+    const cut = files.length > BATCH_MAX ? files.length - BATCH_MAX : 0;
+    batch = {
+      id: VM.uid('b_'), user: me(), at: VM.iso(), book: f.book || 'OPD', receivedAt: VM.ymd(), running: false, stop: false, view: null,
+      note: [ignored && `bỏ qua ${ignored} file không phải ảnh / XML`, cut && `chỉ lấy ${BATCH_MAX} file đầu (bỏ ${cut} file)`].filter(Boolean).join(' · '),
+      items: files.slice(0, BATCH_MAX).map((file, k) => ({ n: k + 1, file, name: file.name, xml: isXmlFile(file), status: 'wait' })),
+    };
+    VM.store.log('Quét hàng loạt', 'Sổ hóa đơn', `${batch.items.length} file`);
+    openBatch();
+    runBatch();
+  }
+
+  async function runBatch() {
+    const b = batch;
+    if (!b || b.running || !b.items.some(it => it.status === 'wait')) return;
+    b.running = true; b.stop = false; b.fatal = '';
+    let lock = null;
+    try { lock = navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch (_) { } // điện thoại không tắt màn hình khi đang chờ
+    const leave = e => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', leave);
+    paintBatch();
+    const conc = S().settings.ai.ocr === 'app' ? 2 : 1;
+    const work = async () => {
+      for (let it; batch === b && !b.stop && (it = b.items.find(x => x.status === 'wait'));) {
+        it.status = 'run'; it.err = ''; const t0 = Date.now(); paintBatch();
+        try {
+          if (it.xml) { it.data = VM.ai.parseXmlInvoice(await it.file.text()); it.source = 'xml'; }
+          else {
+            let r;
+            try { r = await VM.ai.ocrInvoice(it.file); }
+            catch (e) { if (FATAL.test(e.message) || b.stop) throw e; await sleep(/hạn mức|quá nhanh/i.test(e.message) ? 15000 : 3000); r = await VM.ai.ocrInvoice(it.file); } // lỗi tạm (mạng chập chờn, 429…) → thử lại 1 lần
+            it.data = r.data; it.image = r.image; it.source = 'ocr';
+          }
+          it.status = 'ok';
+        } catch (e) {
+          it.status = 'err'; it.err = e.message || String(e);
+          if (FATAL.test(it.err)) { b.stop = true; b.fatal = it.err; }
+        }
+        it.ms = Date.now() - t0;
+        paintBatch();
+      }
+    };
+    await Promise.all(Array.from({ length: conc }, work));
+    window.removeEventListener('beforeunload', leave);
+    try { lock && lock.release(); } catch (_) { }
+    b.running = false;
+    if (batch !== b) return;
+    paintBatch();
+    const ok = b.items.filter(x => x.status === 'ok').length, err = b.items.filter(x => x.status === 'err').length;
+    VM.store.log('Quét hàng loạt xong', 'Sổ hóa đơn', `${ok} đọc được · ${err} lỗi · ${b.items.length} file`);
+    if (!b.stop || b.fatal) VM.ui.done(`Đã quét xong ${ok}/${b.items.length} hóa đơn`, err ? `${err} file lỗi – xem danh sách` : 'Kiểm tra rồi ghi vào sổ', b.view && b.view.isConnected ? {} : { action: { label: 'Xem kết quả', fn: openBatch } });
+  }
+
+  function batchRow(it) {
+    const d = it.data, iss = batchIssues(it), dis = !canDirect(it);
+    const fileCell = `<div class="bt-file">${it.image ? `<img class="bt-th" src="${it.image}" alt="">` : `<span class="bt-th ic">${icon(it.xml ? 'file' : 'scan', 's')}</span>`}<span title="${esc(it.name)}">${esc(it.name)}</span></div>`;
+    let st;
+    if (it.status === 'wait') st = `<span class="muted small">Chờ</span>`;
+    else if (it.status === 'run') st = `<span class="bt-spin" aria-hidden="true"></span><span class="small">${it.xml ? 'Đang đọc XML…' : 'AI đang đọc…'}</span>`;
+    else if (it.status === 'err') st = `${VM.ui.pill('bad', 'Lỗi', 'alert')} <button class="btn ghost sm" data-retry="${it.n}">${icon('refresh', 's')} Thử lại</button><div class="t-sub bt-err" title="${esc(it.err)}">${esc(it.err)}</div>`;
+    else if (it.status === 'saved') st = VM.ui.pill('ok', 'Đã ghi vào sổ', 'checkc');
+    else if (it.status === 'skip') st = `${VM.ui.pill('', 'Bỏ qua')} <button class="btn ghost sm" data-unskip="${it.n}">Hoàn tác</button>`;
+    else st = iss.length ? iss.map(x => VM.ui.pill(x.lvl, x.t, 'alert')).join(' ') : VM.ui.pill('ok', it.source === 'xml' ? 'XML – chính xác' : 'Đọc được', 'check');
+    const qty = d ? (d.lines.length ? VM.sum(d.lines, l => Number(l.qty) || 0) : '') : '';
+    return `<tr class="bt-${it.status}${d && ['ok', 'skip'].includes(it.status) ? ' clickable' : ''}" data-n="${it.n}">
+      <td onclick="event.stopPropagation()"><input type="checkbox" data-pick="${it.n}" ${picked(it) ? 'checked' : ''} ${dis ? 'disabled' : ''} aria-label="Chọn ghi thẳng đơn ${it.n}"></td>
+      <td class="bt-n">${it.n}</td><td class="bt-c-file">${fileCell}</td>
+      <td class="bt-c-ncc">${d ? `<div class="t-title" title="${esc(d.supplier)}">${d.supplier ? esc(d.supplier) : '<span style="color:var(--danger)">Chưa đọc được NCC</span>'}</div><div class="t-sub">${d.invoiceNo ? `HĐ <span class="mono">${esc(d.invoiceNo)}</span>` : '<span style="color:var(--danger)">Chưa có số HĐ</span>'}${d.invoiceDate ? ' · ' + VM.fmtDate(d.invoiceDate) : ''}</div><div class="t-sub bt-meta">${batchTotal(d) ? money(batchTotal(d)) : ''}${d.lines.length ? ` · ${num(d.lines.length)} dòng` : ''}</div>` : '<span class="muted">—</span>'}</td>
+      <td class="num bt-c-ln">${d ? num(d.lines.length) : ''}</td><td class="num bt-c-qty">${qty === '' ? '' : num(qty)}</td>
+      <td class="num bt-c-tot"><b>${d ? (batchTotal(d) ? money(batchTotal(d)) : '—') : ''}</b></td>
+      <td class="bt-c-st">${st}${it.ms && it.status !== 'run' ? `<div class="t-sub xd">${(it.ms / 1000).toFixed(1).replace('.', ',')} giây</div>` : ''}</td></tr>`;
+  }
+
+  function paintBatch() {
+    const b = batch, el = b && b.view;
+    if (!el || !el.isConnected) return;
+    const q = s => el.querySelector(s);
+    const n = b.items.length, c = s => b.items.filter(x => x.status === s).length;
+    const doneN = n - c('wait') - c('run');
+    const scroll = q('#btWrap') ? q('#btWrap').scrollTop : 0;
+    q('#btProg').innerHTML = `<div class="bt-prog-t"><b>${b.running ? `Đang quét ${doneN}/${n}` : `Đã quét ${doneN}/${n} file`}</b>
+        <span class="muted small">${[c('ok') + c('saved') + c('skip') && `${c('ok') + c('saved') + c('skip')} đọc được`, c('err') && `${c('err')} lỗi`, c('saved') && `${c('saved')} đã ghi`, b.note].filter(Boolean).join(' · ')}</span></div>
+      <div class="bt-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${doneN}"><i style="width:${n ? doneN / n * 100 : 0}%"></i></div>
+      ${b.fatal ? `<div class="alert bad" style="margin-top:10px">${icon('alert', 's')}<span>Đã dừng: ${esc(b.fatal)}</span></div>` : ''}
+      ${b.running ? `<div class="muted small" style="margin-top:6px">Cứ để màn hình này mở và chờ – kết quả của mỗi file nằm đúng ở dòng có số thứ tự của file đó.</div>` : ''}`;
+    q('#btTable').innerHTML = `<table class="t bt"><thead><tr><th class="bt-c-chk"><span class="sr-only">Chọn</span></th><th class="bt-n">#</th><th class="bt-c-file">File</th><th class="bt-c-ncc">Nhà cung cấp · Số HĐ</th><th class="num bt-c-ln">Dòng</th><th class="num bt-c-qty">SL tổng</th><th class="num bt-c-tot">Tổng tiền</th><th class="bt-c-st">Kết quả</th></tr></thead>
+      <tbody>${b.items.map(batchRow).join('')}</tbody></table>`;
+    if (q('#btWrap')) q('#btWrap').scrollTop = scroll;
+    const toReview = b.items.filter(x => x.status === 'ok').length, nPick = b.items.filter(picked).length;
+    q('#btFoot').innerHTML = b.running
+      ? `<button class="btn" data-stop>${icon('x', 's')} Dừng sau file đang đọc</button>`
+      : `<button class="btn ghost" data-drop title="Bỏ toàn bộ kết quả quét chưa ghi">${icon('trash', 's')} Bỏ kết quả</button><span class="grow"></span>
+        ${c('wait') ? `<button class="btn" data-go>${icon('arrowr', 's')} Quét tiếp ${c('wait')} file</button>` : ''}
+        ${nPick ? `<button class="btn tonal" data-direct title="Ghi các đơn đang tick vào sổ, không mở từng đơn">${icon('check', 's')} Ghi thẳng ${nPick} đơn</button>` : ''}
+        ${toReview ? `<button class="btn primary" data-review>${icon('eye', 's')} Đối chiếu lần lượt (${toReview})</button>` : `<button class="btn primary" data-close>Xong</button>`}`;
+    el.querySelectorAll('[data-pick]').forEach(x => x.onchange = () => { b.items[+x.dataset.pick - 1].pick = x.checked; paintBatch(); });
+    el.querySelectorAll('[data-retry]').forEach(x => x.onclick = e => { e.stopPropagation(); const it = b.items[+x.dataset.retry - 1]; it.status = 'wait'; it.err = ''; b.fatal = ''; runBatch(); paintBatch(); });
+    el.querySelectorAll('[data-unskip]').forEach(x => x.onclick = e => { e.stopPropagation(); b.items[+x.dataset.unskip - 1].status = 'ok'; paintBatch(); });
+    el.querySelectorAll('#btTable tr.clickable').forEach(tr => tr.onclick = () => reviewItem(+tr.dataset.n - 1, false));
+    const on = (s, fn) => { const x = q(s); if (x) x.onclick = fn; };
+    on('[data-stop]', () => { b.stop = true; paintBatch(); VM.ui.toast('Sẽ dừng sau khi đọc xong file đang chạy'); });
+    on('[data-go]', () => runBatch());
+    on('[data-review]', () => reviewItem(b.items.findIndex(x => x.status === 'ok'), true));
+    on('[data-direct]', () => directSave());
+    on('[data-close]', () => { b.close(); if (!b.items.some(x => x.status === 'ok' || x.status === 'wait')) batch = null; });
+    on('[data-drop]', async () => {
+      const left = b.items.filter(x => x.status === 'ok').length;
+      if (left && !(await VM.ui.confirm({ title: 'Bỏ kết quả quét?', message: `${left} hóa đơn đã đọc nhưng <b>chưa ghi vào sổ</b> sẽ bị bỏ. Các đơn đã ghi vẫn còn trong sổ.`, ok: 'Bỏ kết quả', danger: true }))) return;
+      batch = null; b.close();
+    });
+  }
+
+  function openBatch() {
+    const b = batch;
+    if (!b) { openScan(); return; }
+    if (b.user !== me()) { batch = null; openScan(); return; } // kết quả của người ca trước – không mở cho người khác
+    if (b.view && b.view.isConnected) return;
+    const m = VM.ui.modal({
+      title: 'Quét hàng loạt', ic: 'layers', size: 'xl',
+      sub: 'Thứ tự theo tên file. Bấm một dòng để xem / sửa đơn đó; “Đối chiếu lần lượt” mở từng đơn từ đầu đến cuối.',
+      body: `<div class="bt-opts">
+          <div class="seg" id="btBook"><button type="button" data-b="OPD">${icon('cart', 's')} Ngoại trú</button><button type="button" data-b="IPD">${icon('package', 's')} Nội trú</button></div>
+          <label class="bt-date">Ngày hàng về <input class="input" type="date" id="btRecv" value="${esc(b.receivedAt)}"></label>
+        </div>
+        <div id="btProg" class="bt-prog"></div>
+        <div class="table-wrap bt-wrap" id="btWrap"><div id="btTable"></div></div>`,
+      foot: `<div id="btFoot" class="bt-foot"></div>`,
+      onClose: () => { b.view = null; },
+      onMount(el, close) {
+        b.view = el; b.close = close;
+        const setBook = v => { b.book = v; el.querySelectorAll('#btBook [data-b]').forEach(x => x.classList.toggle('active', x.dataset.b === v)); };
+        el.querySelectorAll('#btBook [data-b]').forEach(x => x.onclick = () => setBook(x.dataset.b));
+        setBook(b.book);
+        el.querySelector('#btRecv').onchange = e => { b.receivedAt = e.target.value || VM.ymd(); };
+        paintBatch();
+      },
+    });
+    return m;
+  }
+
+  // Mở form đối chiếu cho đơn thứ k. chain = sau khi lưu / bỏ qua thì tự mở đơn kế tiếp (theo thứ tự file)
+  function reviewItem(k, chain) {
+    const b = batch;
+    if (!b || k < 0 || !b.items[k]) { openBatch(); return; }
+    const it = b.items[k];
+    if (it.status !== 'ok' && it.status !== 'skip') { openBatch(); return; }
+    if (b.view && b.close) b.close();
+    const nextOk = () => b.items.findIndex((x, i) => i > k && x.status === 'ok');
+    const after = () => { if (batch !== b) return; const nx = nextOk(); if (chain && nx >= 0) reviewItem(nx, true); else openBatch(); };
+    it.status = 'ok';
+    openEditor(null, { prefill: it.data, source: it.source, preview: it.image, batch: {
+      pos: it.n, of: b.items.length, file: it.name, book: b.book, receivedAt: b.receivedAt, more: chain && nextOk() >= 0,
+      onSaved: inv => { it.status = 'saved'; it.savedId = inv.id; it.pick = false; after(); },
+      onSkip: () => { it.status = 'skip'; after(); },
+      onCancel: () => openBatch(),
+    } });
+  }
+
+  // Ghi thẳng các đơn đang tick (không mở form) – theo đúng thứ tự file, giờ ghi sổ tăng dần
+  async function directSave() {
+    const b = batch, list = b.items.filter(picked);
+    if (!list.length) return;
+    const nOcr = list.filter(x => x.source === 'ocr').length;
+    if (!(await VM.ui.confirm({ title: `Ghi thẳng ${list.length} hóa đơn vào sổ?`, ok: `Ghi ${list.length} đơn`,
+      message: `Ghi theo thứ tự <b>#${list.map(x => x.n).join(', #')}</b> vào sổ <b>${BOOK[b.book]}</b>, ngày hàng về <b>${VM.fmtDate(b.receivedAt)}</b>.${nOcr ? `<br><br>${nOcr} đơn do AI đọc từ ảnh <b>chưa được đối chiếu</b> – số liệu có thể sai. Nên dùng “Đối chiếu lần lượt” nếu chưa kiểm tra.` : ''}` }))) return;
+    const t0 = Date.now();
+    list.forEach((it, k) => {
+      const pf = it.data, lines = pf.lines.map(l => Object.assign({}, l));
+      const inv = { id: VM.uid('i_'), book: b.book, receivedAt: b.receivedAt, supplier: pf.supplier, sellerTax: pf.sellerTax || '', invoiceSymbol: pf.invoiceSymbol || '', invoiceNo: pf.invoiceNo, invoiceDate: pf.invoiceDate || '', refNo: pf.refNo || '',
+        prNo: '', poNo: pf.poNo || '', receivedBy: me(), pharmacyReceiver: '', note: '', lines, status: 'received', source: it.source, createdAt: VM.iso(t0 + k), createdBy: me(), history: [] };
+      if (lines.length) VM.store.calcInvoice(inv);
+      else Object.assign(inv, { itemCount: 0, totalQty: 0, subtotal: pf.printedSubtotal || 0, tax: pf.printedTax || 0, total: pf.printedTotal || (pf.printedSubtotal || 0) + (pf.printedTax || 0) });
+      histPush(inv, 'Ghi sổ hóa đơn');
+      histPush(inv, `Quét hàng loạt – đơn ${it.n}/${b.items.length} (${it.name}) – ${it.source === 'xml' ? 'từ file XML hóa đơn điện tử' : 'AI đọc ảnh, ghi thẳng chưa đối chiếu'}`);
+      S().invoices.push(inv);
+      if (!S().settings.suppliers.includes(inv.supplier)) S().settings.suppliers.push(inv.supplier);
+      VM.store.log('Ghi hóa đơn', 'Sổ hóa đơn', `Quét hàng loạt #${it.n} · ${inv.supplier} · ${inv.invoiceNo} · ${money(inv.total)}`, inv.invoiceNo);
+      Object.assign(it, { status: 'saved', savedId: inv.id, pick: false });
+    });
+    VM.store.save('invoice');
+    if ($('#iTable')) draw();
+    paintBatch();
+    VM.ui.done(`Đã ghi ${list.length} hóa đơn vào sổ`, `Theo thứ tự #${list[0].n} → #${list[list.length - 1].n}`);
+  }
+
+  VM.invoices = { openEditor, openScan, openBatch, startBatch };
   VM.ui.register({ id: 'invoices', title: 'Sổ hóa đơn', group: 'invoices', icon: 'file', render, detail: true,
     keys: [['S', 'Quét hóa đơn'], ['N', 'Ghi tay'], ['Q', 'Copy quyết toán trong ngày'], ['Enter', 'Thêm dòng hàng']],
     tour: () => [
-      { el: '#iScan', title: 'Quét hóa đơn', text: 'Phím <kbd>S</kbd>. Chọn file XML hóa đơn điện tử (chính xác 100%) hoặc chụp ảnh hóa đơn giấy để AI đọc. Ô do máy đọc được tô <b class="tour-hot">vàng</b>.' },
+      { el: '#iScan', title: 'Quét hóa đơn', text: 'Phím <kbd>S</kbd>. Chọn file XML hóa đơn điện tử (chính xác 100%) hoặc chụp ảnh hóa đơn giấy để AI đọc. Ô do máy đọc được tô <b class="tour-hot">vàng</b>. Nhiều hóa đơn một lúc: chọn <b>Quét hàng loạt</b> rồi chờ, kết quả xếp đúng thứ tự file.' },
       { el: '#iNew', title: 'Ghi tay', text: 'Phím <kbd>N</kbd>. Bước đầu luôn là <b>quét mã QR trên hóa đơn hoặc gõ số hóa đơn</b> – app kiểm tra trùng ngay, sau đó mới mở các ô khác.' },
       { el: '#iKpis', title: 'Việc cần làm', text: 'Hàng về chưa có HĐ · chờ bàn giao NVD · chờ nhập hệ thống. Bấm vào ô để lọc nhanh.' },
       { el: '#iTabs', title: 'Trạng thái hóa đơn', text: 'Hàng về → nhận HĐ → bàn giao NVD → nhập hệ thống.' },

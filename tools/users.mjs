@@ -20,11 +20,14 @@ Quản lý tài khoản V-Pharma Hub
   npm run users -- role    --facility OCP2 --user DS01 --role head|pharmacist
   npm run users -- facilities
   npm run users -- facility --code TIMESCITY --enable|--disable [--name "Vinmec Times City"]   (mã mới thì tạo cơ sở mới)
+Trên CSDL thật (Postgres) các lệnh reset / disable / enable / role / facility phải thêm --yes.
+Mật khẩu do chính người dùng đổi trong app được lưu vĩnh viễn; chỉ lệnh reset mới thay được nó.
 Vai trò: head = Trưởng khoa (thêm / sửa thuốc trong danh mục chung, quyền quản lý); pharmacist = Dược sĩ.
 Cơ sở dữ liệu: ${process.env.DATABASE_URL || process.env.POSTGRES_URL ? 'Postgres (DATABASE_URL trong .env)' : 'SQLite data/vinmec.db (chưa đặt DATABASE_URL)'}
 `;
 
 const argv = process.argv.slice(2), cmd = argv[0];
+const CHANGES = ['reset', 'disable', 'enable', 'role', 'facility']; // sửa dữ liệu đang có → trên CSDL thật phải thêm --yes
 const opt = k => { const i = argv.indexOf('--' + k); return i > 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : ''; };
 const flag = k => argv.includes('--' + k);
 const die = m => { console.error('✗ ' + m); process.exit(1); };
@@ -44,6 +47,12 @@ const showPw = (u, pw) => {
 async function main() {
   if (!cmd || cmd === 'help' || flag('help')) { console.log(HELP); return; }
   const d = await db(), t = now();
+  // Chốt chặn (22/11/2026: một lần test đặt SQLITE_FILE nhưng .env vẫn có DATABASE_URL → reset nhầm mật khẩu thật của Trưởng khoa).
+  if (d.kind !== 'sqlite' && process.env.SQLITE_FILE) die('Đang đặt SQLITE_FILE nhưng DATABASE_URL / POSTGRES_URL vẫn trỏ tới CSDL THẬT (Vercel). Muốn dùng SQLite tạm thì thêm DATABASE_URL= POSTGRES_URL= vào đầu lệnh.');
+  if (d.kind !== 'sqlite' && CHANGES.includes(cmd) && !flag('yes')) {
+    die(`Lệnh "${cmd}" sẽ sửa tài khoản / cơ sở trên CSDL THẬT (Postgres, dùng chung với bản Vercel)${cmd === 'reset' ? ' – mật khẩu hiện tại của người đó mất vĩnh viễn và mọi máy bị đăng xuất' : ''}.
+  Chắc chắn thì chạy lại và thêm --yes vào cuối lệnh.`);
+  }
   switch (cmd) {
     case 'list': {
       const f = normCode(opt('facility'));
