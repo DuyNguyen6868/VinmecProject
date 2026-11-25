@@ -1,8 +1,8 @@
 // /api/drugs – danh mục thuốc chung toàn hệ thống (mọi cơ sở, mọi máy).
 //   GET                                       → { drugs: [...], at }               (mọi dược sĩ đã đăng nhập)
-//   POST { action: 'create', drug }           → { drug }                           (chỉ Trưởng khoa)
-//   POST { action: 'update', id, version, drug } → { drug }   409 nếu người khác vừa sửa (chỉ Trưởng khoa)
-//   POST { action: 'bulk', drugs: [...] }     → { created, updated, drugs }        (chỉ Trưởng khoa; nhập Excel / đưa danh mục có sẵn lên)
+//   POST { action: 'create', drug }           → { drug }                           (cần quyền catalog_edit – mặc định Trưởng khoa + Quản trị)
+//   POST { action: 'update', id, version, drug } → { drug }   409 nếu người khác vừa sửa (cần catalog_edit)
+//   POST { action: 'bulk', drugs: [...] }     → { created, updated, drugs }        (cần catalog_edit; nhập Excel / đưa danh mục có sẵn lên)
 // Chỉ lưu thông tin gốc của thuốc (mã, tên, nhóm, ĐVT, giá…). Tồn kho, số lô, HSD là của từng nhà thuốc, không lưu ở đây.
 import { json, fail, check } from './_lib.js';
 import { db, now, newId } from './_db.js';
@@ -102,7 +102,7 @@ export async function POST(req) {
   const badReq = check(req, 2_000_000);
   if (badReq) return badReq;
   if (!/^application\/json/i.test(req.headers.get('content-type') || '')) return fail(415, 'Dữ liệu phải là JSON.');
-  const r = await requireUser(req, { head: true });
+  const r = await requireUser(req, { perm: 'catalog_edit' });
   if (r.res) return r.res;
   let body;
   try { body = await req.json(); } catch { return fail(400, 'Dữ liệu gửi lên không phải JSON.'); }

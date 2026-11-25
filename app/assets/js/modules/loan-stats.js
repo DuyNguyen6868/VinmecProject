@@ -255,7 +255,7 @@
   }
 
   VM.ui.register({
-    id: 'loanstats', title: 'Thống kê vay thuốc', group: 'loans', icon: 'trend', render,
+    id: 'loanstats', title: 'Thống kê vay thuốc', group: 'loans', icon: 'trend', perm: 'loans', render,
     tour: () => [
       { el: '#sG', title: 'Theo ngày, tuần hoặc tháng', text: 'Chọn cách gom số liệu và số kỳ muốn xem. Lọc riêng <b>Nhà thuốc vay</b> hoặc <b>Kho nội trú vay</b> để biết kho nào hay thiếu thuốc.' },
       { el: '#sChart', title: 'Diễn biến theo kỳ', text: 'Cột nhạt là kỳ hiện tại (chưa hết), cột viền đứt là <b>dự báo kỳ tới</b>. Đường nét đứt là trung bình.' },

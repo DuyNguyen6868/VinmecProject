@@ -4,7 +4,7 @@
 //   POST { action: 'login', facility, username, password } → { user } + cookie phiên (HttpOnly)
 //   POST { action: 'password', current, next }           → đổi mật khẩu (bắt buộc ở lần đăng nhập đầu / sau khi đặt lại)
 //   POST { action: 'logout' }                            → xóa phiên
-// Tài khoản do Trưởng khoa / quản trị tạo bằng lệnh  npm run users  (không có đăng ký tự do).
+// Tài khoản do Quản trị / Trưởng khoa tạo trong app (Khác → Quản trị, api/admin) hoặc bằng lệnh  npm run users  (không có đăng ký tự do).
 import { json, fail, check } from './_lib.js';
 import { db, now } from './_db.js';
 import {
@@ -55,7 +55,7 @@ async function login(req, { facility: fc, username, password }) {
   const code = normCode(fc), uname = normUser(username), pw = typeof password === 'string' ? password : '';
   if (!code || !uname || !pw || pw.length > 128) return fail(400, 'Nhập tên đăng nhập và mật khẩu.');
   const d = await db();
-  const f = (await d.all(`SELECT code, name, enabled FROM facilities WHERE code = $1`, [code]))[0];
+  const f = (await d.all(`SELECT code, name, enabled, perms FROM facilities WHERE code = $1`, [code]))[0];
   if (!f) return fail(404, 'Mã cơ sở không đúng.');
   if (!+f.enabled) return fail(403, `${f.name} chưa được triển khai trên hệ thống.`);
   const u = (await d.all(`SELECT * FROM users WHERE facility = $1 AND username = $2`, [code, uname]))[0];
@@ -74,7 +74,7 @@ async function login(req, { facility: fc, username, password }) {
   }
   await d.run(`UPDATE users SET failed = 0, locked_until = NULL, last_login_at = $1 WHERE id = $2`, [now(), u.id]);
   const s = await createSession(req, u);
-  return withCookie(json({ user: publicUser({ ...u, facility_name: f.name }), expiresAt: s.expiresAt }), s.cookie);
+  return withCookie(json({ user: publicUser({ ...u, facility_name: f.name, facility_perms: f.perms }), expiresAt: s.expiresAt }), s.cookie);
 }
 
 async function changePassword(req, { current, next }) {

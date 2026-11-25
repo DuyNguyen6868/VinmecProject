@@ -73,22 +73,23 @@
           { code: 'Y003', name: 'Kho thuốc nội trú', plant: '', fundsCenter: '' },
         ],
         suppliers: ['Cty CP Dược phẩm An Khang Phát', 'Cty TNHH Phân phối Dược Hà Thành', 'Cty TNHH Thiết bị Y tế Bình Minh'],
-        loanOverdueHours: 24,
+        loanOverdueHours: 48, // khoa: cảnh báo mã vay chưa gạch sổ sau 2 ngày
         expiryWarnDays: 90,
         priceDiffPct: 5,
         snapshotMinutes: 15,
-        // File điều chuyển SAP: plans / Funds center là giá trị cố định; số lượng quy đổi về ĐVT nhỏ nhất; LOT/DATE mặc định để trống (lấy từ file khác)
-        transfer: { plant: '1000', fundsCenter: '1000', unit: 'base', fillLot: false },
+        // File điều chuyển SAP: plans / Funds center là giá trị cố định; số lượng quy đổi về ĐVT nhỏ nhất;
+        // LOT / DATE điền theo từng thuốc đã ghi khi vay (DATE dạng DDMMYY) để điều chuyển không lệch lô
+        transfer: { plant: '1000', fundsCenter: '1000', unit: 'base', fillLot: true },
         // AI: chạy trên máy / máy chủ nội bộ thì mặc định KHÔNG gửi dữ liệu ra ngoài.
         // Bản Vercel (isHosted) không gọi được máy chủ nội bộ → mặc định dùng AI của app (OpenAI qua /api/stt, /api/ocr).
-        ai: { stt: VM.isHosted() ? 'app' : 'local', ocr: VM.isHosted() ? 'app' : 'lan', ocrProvider: 'auto', sttProvider: 'auto', sttUrl: 'http://localhost:8080/inference', ocrUrl: 'http://localhost:11434/v1/chat/completions', ocrModel: 'qwen2.5vl:7b', allowPublic: false },
+        ai: { stt: VM.isHosted() ? 'app' : 'local', ocr: VM.isHosted() ? 'app' : 'lan', ocrProvider: 'auto', sttProvider: 'auto', sttUrl: 'http://localhost:8080/inference', ocrUrl: 'http://127.0.0.1:8081/v1/chat/completions', ocrModel: 'qwen3-vl-4b', allowPublic: false },
       },
       staff,
       products: seedProducts(),
       sales: [],
       loans: [],
       invoices: [],
-      seq: { bankDefault: 1 },
+      seq: { bankDefault: 1, loan48: 1, lotFill: 1 },
       audit: [],
       aiStats: blankStats(),
     };
@@ -330,6 +331,10 @@
       if (!b.bin && !b.account) { s.settings.bank = Object.assign({}, DEFAULT_BANK); s.__migrated = true; }
       s.seq.bankDefault = 1;
     }
+    // Góp ý của khoa (23/11/2026): quá hạn sổ vay sau 2 ngày (trước 24 giờ) và điền LOT / DATE vào file điều chuyển.
+    // Đổi MỘT lần cho dữ liệu cũ còn giá trị mặc định cũ; Quản lý đổi lại sau đó thì giữ nguyên.
+    if (!s.seq.loan48) { if (Number(s.settings.loanOverdueHours) === 24) s.settings.loanOverdueHours = 48; s.seq.loan48 = 1; s.__migrated = true; }
+    if (!s.seq.lotFill) { s.settings.transfer.fillLot = true; s.seq.lotFill = 1; s.__migrated = true; }
     // Kho HO2 là kho của toàn bệnh viện, không thuộc Khoa Dược → bỏ khỏi danh sách kho (bản cũ có sẵn trong dữ liệu mẫu)
     if (Array.isArray(s.settings.stores)) s.settings.stores = s.settings.stores.filter(x => !/^H[O0]2$/i.test(String(x.code || '').trim()));
     s.aiStats = Object.assign(blankStats(), s.aiStats || {});
@@ -360,6 +365,19 @@
     listeners.forEach(fn => { try { fn(reason); } catch (e) { console.error(e); } });
   }
   function replace(newState, reason = 'restore') { state = migrate(newState); save(reason); }
+  // Tab khác vừa ghi localStorage mà tab này chưa nhận sự kiện "storage" (core/sync.js gọi trước khi gộp dữ liệu từ máy chủ) → nạp lại
+  function reload() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return false;
+      const s = JSON.parse(raw);
+      if (!s || !s.meta || (s.meta.rev || 0) <= (state.meta.rev || 0)) return false;
+      state = migrate(s);
+      delete state.__migrated;
+      listeners.forEach(fn => { try { fn('external'); } catch (e) { console.error(e); } });
+      return true;
+    } catch (_) { return false; }
+  }
   const onChange = fn => listeners.push(fn);
 
   // Other tabs: pick up changes
@@ -373,8 +391,17 @@
   function currentUser() { try { return JSON.parse(localStorage.getItem(SESSION) || 'null'); } catch { return null; } }
   function setUser(u) { if (u) localStorage.setItem(SESSION, JSON.stringify(u)); else localStorage.removeItem(SESSION); }
   // Quyền lấy từ máy chủ lúc đăng nhập (api/auth); máy chủ kiểm tra lại ở mọi thao tác ghi lên danh mục chung
-  const isAdmin = () => !!(currentUser() || {}).admin;
-  const isHead = () => !!(currentUser() || {}).head; // Trưởng khoa: thêm / sửa thuốc trong danh mục chung toàn hệ thống
+  // Phân quyền theo chức năng (api/_perms.js): danh sách quyền của tài khoản đi kèm phiên đăng nhập (vmhub.session.perms).
+  // Phiên cũ (trước 23/11/2026) chưa có perms → Trưởng khoa đủ quyền, Dược sĩ quyền mặc định.
+  const PHARMACIST_DEFAULT = ['pos', 'loans', 'invoices', 'catalog', 'dashboard', 'backup'];
+  const can = f => {
+    const u = currentUser();
+    if (!u) return false;
+    if (Array.isArray(u.perms)) return u.perms.includes(f);
+    return u.head || u.admin ? true : PHARMACIST_DEFAULT.includes(f);
+  };
+  const isAdmin = () => !!(currentUser() || {}).admin; // vai trò Quản trị (sửa bảng phân quyền, tài khoản Quản trị)
+  const isHead = () => can('catalog_edit'); // thêm / sửa thuốc trong danh mục chung toàn hệ thống
 
   // ---------- audit ----------
   function log(action, entity, detail = '', ref = '') {
@@ -384,15 +411,21 @@
   }
 
   // ---------- codes ----------
-  function nextCode(prefix, width = 4, peek = false) {
+  // Số tiếp theo = max(bộ đếm, số lớn nhất đã có trong dữ liệu – kể cả mã do máy khác tạo, đồng bộ về) + 1 → hạn chế trùng mã giữa các máy
+  function nextCode(prefix, width = 4, peek = false, used = () => []) {
     const key = VM.ymd().replace(/-/g, '');
     const k = prefix + key;
-    const n = (state.seq[k] || 0) + 1;
+    const n = Math.max(state.seq[k] || 0, ...used(key)) + 1;
     if (!peek) state.seq[k] = n;
     return { key, n: VM.pad(n, width) };
   }
-  const orderCode = (peek) => { const c = nextCode('ORD', 4, peek); return `ORD-${c.key}-${state.settings.counter || 'Q1'}-${c.n}`; };
-  const loanCode = (peek) => { const c = nextCode('VAY', 3, peek); return `VAY-${c.key}-${c.n}`; };
+  const tailNum = (list, head) => list.filter(c => c && c.startsWith(head)).map(c => parseInt(c.slice(head.length), 10) || 0);
+  const orderCode = (peek) => {
+    const ctr = state.settings.counter || 'Q1';
+    const c = nextCode('ORD', 4, peek, key => tailNum(state.sales.map(x => x.code), `ORD-${key}-${ctr}-`));
+    return `ORD-${c.key}-${ctr}-${c.n}`;
+  };
+    const loanCode = (peek) => { const c = nextCode('VAY', 3, peek, key => tailNum(state.loans.map(l => String(l.group || l.code || '').split('/')[0]), `VAY-${key}-`)); return `VAY-${c.key}-${c.n}`; };
 
   // ---------- domain helpers ----------
   const storeName = code => (state.settings.stores.find(s => s.code === code) || {}).name || code;
@@ -462,6 +495,8 @@
   // Sổ vay chỉ dùng 2 kho của Khoa Dược: Nhà thuốc Y001 và Kho nội trú Y003
   const LOAN_STORES = ['Y001', 'Y003'];
   const loanStores = () => LOAN_STORES.map(code => state.settings.stores.find(s => s.code === code) || { code, name: code === 'Y001' ? 'Nhà thuốc (ngoại trú)' : 'Kho thuốc nội trú' });
+  /** "2 ngày" / "36 giờ": ngưỡng quá hạn sổ vay để hiện trên giao diện */
+  const overdueText = () => { const h = Number(state.settings.loanOverdueHours) || 48; return h % 24 === 0 ? (h / 24) + ' ngày' : h + ' giờ'; };
   const loanOverdue = l => ['open', 'pending', 'partial'].includes(loanStatus(l)) && VM.hoursSince(l.createdAt) > state.settings.loanOverdueHours;
   // ---- Mã vay: gom các dòng thuốc cùng `group` (dữ liệu cũ chưa có group → mỗi phiếu là 1 mã vay) ----
   const loanGroup = l => l.group || l.code;
@@ -496,9 +531,9 @@
   load();
 
   VM.store = {
-    get state() { return state; }, save, replace, onChange, log, currentUser, setUser, isAdmin, isHead, seedState,
+    get state() { return state; }, save, replace, reload, onChange, log, currentUser, setUser, can, isAdmin, isHead, seedState,
     orderCode, loanCode, storeName, product, baseUnit, stockText, productIssue, sellable, matchScan, productFreq, topProducts, peopleFreq,
-    loanStatus, loanRemaining, loanOverdue, loanStores, LOAN_STORES, loanGroup, loanVouchers, voucherStatus, voucherOpen, calcInvoice,
+    loanStatus, loanRemaining, loanOverdue, overdueText, loanStores, LOAN_STORES, loanGroup, loanVouchers, voucherStatus, voucherOpen, calcInvoice,
     CATEGORIES, catOf, BANKS, DEFAULT_BANK, bankName, bankOwner, payMemo, INVOICE_STATUS, KEY, SCHEMA, get saveErr() { return saveErr; },
   };
 })(window.VM);

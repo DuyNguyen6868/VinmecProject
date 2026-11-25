@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { db, now } from './_db.js';
 import { fail } from './_lib.js';
+import { permsOf, ROLES } from './_perms.js';
 
 const scrypt = promisify(crypto.scrypt);
 const SCRYPT = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
@@ -96,7 +97,7 @@ export async function sessionUser(req) {
   const token = readToken(req);
   if (!token) return null;
   const d = await db();
-  const rows = await d.all(`SELECT s.id AS sid, s.expires_at, u.*, f.name AS facility_name, f.enabled AS facility_enabled
+  const rows = await d.all(`SELECT s.id AS sid, s.expires_at, u.*, f.name AS facility_name, f.enabled AS facility_enabled, f.perms AS facility_perms
     FROM sessions s JOIN users u ON u.id = s.user_id JOIN facilities f ON f.code = u.facility WHERE s.id = $1`, [sha(token)]);
   const u = rows[0];
   if (!u) return null;
@@ -107,19 +108,22 @@ export async function sessionUser(req) {
 /** Thông tin gửi về trình duyệt (không có băm mật khẩu) */
 export const publicUser = u => ({
   id: u.username.toUpperCase(), username: u.username, name: u.name, role: u.role, title: u.title, store: u.store,
-  facility: u.facility, facilityName: u.facility_name || '', head: u.role === 'head', mustChange: !!+u.must_change,
+  facility: u.facility, facilityName: u.facility_name || '', head: u.role === 'head', admin: u.role === 'admin',
+  roleLabel: (ROLES[u.role] || ROLES.pharmacist).label, perms: permsOf(u.role, u.facility_perms), mustChange: !!+u.must_change,
 });
+export const can = (u, perm) => permsOf(u.role, u.facility_perms).includes(perm);
 
 /**
  * Bắt buộc đăng nhập. Trả về { user } hoặc { res } (Response lỗi cần trả ngay).
- * opt.head: chỉ Trưởng khoa. opt.allowMustChange: cho phép khi chưa đổi mật khẩu tạm (chỉ dùng cho API đổi mật khẩu).
+ * opt.perm: cần quyền chức năng (xem _perms.js). opt.admin: chỉ Quản trị. opt.allowMustChange: cho phép khi chưa đổi mật khẩu tạm (chỉ dùng cho API đổi mật khẩu).
  */
 export async function requireUser(req, opt = {}) {
   let u;
   try { u = await sessionUser(req); } catch (e) { return { res: fail(e.status || 500, e.message) }; }
   if (!u) return { res: fail(401, 'Phiên đăng nhập đã hết hạn hoặc chưa đăng nhập. Hãy đăng nhập lại.') };
   if (+u.must_change && !opt.allowMustChange) return { res: fail(403, 'Cần đổi mật khẩu tạm trước khi dùng app.') };
-  if (opt.head && u.role !== 'head') return { res: fail(403, 'Chỉ Trưởng khoa được thực hiện thao tác này.') };
+  if (opt.admin && u.role !== 'admin') return { res: fail(403, 'Chỉ Quản trị được thực hiện thao tác này.') };
+  if (opt.perm && !can(u, opt.perm)) return { res: fail(403, 'Tài khoản của bạn chưa được cấp quyền cho chức năng này. Nhờ Quản trị cấp quyền.') };
   return { user: u };
 }
 

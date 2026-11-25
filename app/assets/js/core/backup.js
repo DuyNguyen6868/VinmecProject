@@ -95,6 +95,7 @@
     VM.store.replace(JSON.parse(JSON.stringify(data)), 'restore');
     VM.store.log('Khôi phục dữ liệu', 'Sao lưu', label || '');
     VM.store.save('restore');
+    if (VM.sync) VM.sync.rejoin(); // gộp bản khôi phục với dữ liệu chung trên máy chủ (bản ghi có ở cả hai: lấy bản trên máy chủ)
     lastSnapRev = VM.store.state.meta.rev;
     emit();
   }

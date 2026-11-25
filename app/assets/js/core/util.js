@@ -42,8 +42,16 @@ window.VM = window.VM || {};
     if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
     m = s.match(/^(\d{1,2})[\/\-.](\d{4})$/); // mm/yyyy → last day of month
     if (m) { const d = new Date(+m[2], +m[1], 0); return ymd(d); }
+    // Kiểu gõ của các tool (SAP, file quyết toán): DDMMYY 221126, DDMMYYYY 22112026, dd/mm/yy 22/11/26; yyyymmdd 20261122
+    const ok = (y, mo, d) => { const t = new Date(y, mo - 1, d); return t.getFullYear() === y && t.getMonth() === mo - 1 && t.getDate() === d ? `${y}-${pad(mo)}-${pad(d)}` : ''; };
+    m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2})$/);
+    if (m) return ok(2000 + +m[3], +m[2], +m[1]);
+    if (/^\d{6}$/.test(s)) return ok(2000 + +s.slice(4), +s.slice(2, 4), +s.slice(0, 2));
+    if (/^\d{8}$/.test(s)) return ok(+s.slice(4), +s.slice(2, 4), +s.slice(0, 2)) || ok(+s.slice(0, 4), +s.slice(4, 6), +s.slice(6));
     return '';
   };
+  /** Ngày theo định dạng DDMMYY (VD 22/11/2026 → "221126") – định dạng các tool của khoa (SAP, file quyết toán) nhận. Luôn là chuỗi để giữ số 0 đầu. */
+  const ddmmyy = v => { if (!v) return ''; const d = new Date(String(v).length === 10 ? v + 'T00:00:00' : v); return isNaN(d) ? '' : `${pad(d.getDate())}${pad(d.getMonth() + 1)}${pad(d.getFullYear() % 100)}`; };
 
   // ---- Text normalisation & fuzzy search ----
   const normalize = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]/g, '');
@@ -174,5 +182,5 @@ window.VM = window.VM || {};
   // hoặc mở qua npm run dev (tools/dev.mjs chèn window.VM_APP_API = true)
   const isHosted = () => window.VM_APP_API === true || (location.protocol === 'https:' && !isLocalUrl(location.href));
 
-  Object.assign(VM, { isHosted, $, $$, esc, icon, pad, money, num, now, iso, ymd, fmtDate, fmtTime, fmtDT, daysUntil, hoursSince, ago, parseDate, normalize, fuzzyScore, search, uid, initials, debounce, download, sum, fileStamp, parseNum, gs1, gtinKey, gtinCheck, isLocalUrl, copyText, copyCells, tsv });
+  Object.assign(VM, { isHosted, $, $$, esc, icon, pad, money, num, now, iso, ymd, fmtDate, ddmmyy, fmtTime, fmtDT, daysUntil, hoursSince, ago, parseDate, normalize, fuzzyScore, search, uid, initials, debounce, download, sum, fileStamp, parseNum, gs1, gtinKey, gtinCheck, isLocalUrl, copyText, copyCells, tsv });
 })(window.VM);

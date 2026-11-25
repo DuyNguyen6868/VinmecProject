@@ -159,6 +159,7 @@
     VM.store.setUser(u);
     if (!(resume && same)) { VM.store.log('Vào ca', 'Phiên làm việc', `${u.role} · ${u.facilityName}`); VM.store.save('login'); }
     VM.drugs.start();
+    VM.sync.start(); // đồng bộ đơn bán / sổ vay / hóa đơn / tồn kho với các máy cùng cơ sở
     if (resume && same) start(); else renderChooser();
   }
 
@@ -230,7 +231,9 @@
       { home: 'pos', ic: 'cart', tone: 'otc', title: 'Bán lẻ', desc: 'Thuốc OTC, thực phẩm chức năng, vật tư y tế. Quét mã, thanh toán QR, in hóa đơn.', stat: `${sales.length} đơn hôm nay`, warn: '' },
       { home: 'loans', ic: 'swap', tone: 'info', title: 'Sổ vay thuốc', desc: 'Tạo mã vay nhiều thuốc một lần giữa Nhà thuốc Y001 và Kho nội trú Y003. Gạch sổ, file điều chuyển SAP.', stat: `${openLoans.length} mã vay chưa gạch`, warn: odLoans ? `${odLoans} quá hạn` : '' },
       { home: 'invoices', ic: 'file', tone: 'device', title: 'Sổ hóa đơn', desc: 'Ngoại trú / nội trú: hàng về → nhận HĐ → bàn giao NVD → nhập hệ thống.', stat: `${pendInv.length} hóa đơn chưa xong`, warn: noInv ? `${noInv} chưa có HĐ` : '' },
-    ];
+    ].filter(c => VM.store.can(c.home)); // chỉ nghiệp vụ tài khoản được cấp quyền (Khác → Quản trị → Phân quyền)
+    const can = id => VM.ui.allowed(VM.ui.modules.find(m => m.id === id));
+    const more = [can('dashboard') && '<button type="button" class="linkbtn" data-home="dashboard">Tổng quan</button>', can('admin') && '<button type="button" class="linkbtn" data-home="admin">Quản trị tài khoản</button>'].filter(Boolean);
     document.title = 'Chọn nghiệp vụ · V-Pharma Hub';
     $('#root').innerHTML = `<div class="chooser">
       <header class="ch-top">
@@ -248,12 +251,13 @@
             <span class="ch-stat"><span>${c.stat}</span>${c.warn ? VM.ui.pill('bad', c.warn, 'alert') : ''}</span>
             <span class="ch-go">Vào ${c.title.toLowerCase()} ${icon('arrowr', 's')}</span></button>`).join('')}
         </div>
-        <p class="muted small ch-more">Bấm phím <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> để chọn nhanh · hoặc mở <button type="button" class="linkbtn" data-home="dashboard">Tổng quan</button></p>
+        ${cards.length ? '' : `<div class="alert warn">${icon('alert', 's')}<span>Tài khoản chưa được cấp quyền nghiệp vụ nào. Nhờ Quản trị cấp quyền ở Khác → Quản trị → Phân quyền.</span></div>`}
+        <p class="muted small ch-more">${cards.length > 1 ? `Bấm phím ${cards.map((c, k) => `<kbd>${k + 1}</kbd>`).join(' ')} để chọn nhanh` : ''}${cards.length > 1 && more.length ? ' · hoặc mở ' : more.length ? 'Mở ' : ''}${more.join(' · ')}</p>
       </main></div>`;
     const unbind = unbindChooser;
     const choose = home => {
       unbind();
-      if (home !== 'dashboard') localStorage.setItem(LAST_HOME, home);
+      if (!['dashboard', 'admin'].includes(home)) localStorage.setItem(LAST_HOME, home);
       start(home);
     };
     $$('#root [data-home]').forEach(b => b.onclick = () => choose(b.dataset.home));
@@ -273,6 +277,13 @@
     if (location.hash !== h) { skipHash = true; location.hash = h; }
   }
 
+  // Đang không thao tác dở: không có hộp thoại, không có hướng dẫn, con trỏ không nằm trong ô nhập của màn
+  let lazy = false;
+  const idle = () => {
+    if ($('#modalRoot').children.length || (VM.tour && VM.tour.active)) return false;
+    const a = document.activeElement; // ô trống đang được focus sẵn (VD ô Tìm kiếm ở Bán hàng) vẫn coi là rảnh
+    return !(a && a !== document.body && a.closest('#view') && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || (a.tagName === 'INPUT' && (a.value || !/^(text|search|)$/.test(a.type || '')))));
+  };
   function start(home) {
     if (home) setHash('#/' + home);
     VM.ui.shell();
@@ -287,9 +298,14 @@
       if (reason === 'external' || reason === 'restore') {
         if ($('#modalRoot').children.length && reason === 'external') VM.ui.toast('Dữ liệu vừa được cập nhật ở tab khác', 'warn', 6000, { label: 'Tải lại', fn: () => { $('#modalRoot').innerHTML = ''; VM.ui.rerender(); } });
         else { $('#modalRoot').innerHTML = ''; VM.ui.renderMe(); VM.ui.rerender(); }
+      } else if (reason === 'sync') { // dữ liệu từ máy khác về: vẽ lại màn khi người dùng không đang gõ / mở hộp thoại
+        VM.ui.renderNav();
+        if (idle()) VM.ui.rerender(); else lazy = true;
       } else VM.ui.renderNav();
       VM.ui.renderBackupChip();
     });
+    VM.sync.onChange(() => VM.ui.renderSyncChip());
+    setInterval(() => { if (lazy && VM.store.currentUser() && $('#app') && idle()) { lazy = false; VM.ui.rerender(); } }, 2000);
     VM.backup.init();
     // Refresh badges & relative times every minute (overdue loans appear without reload)
     setInterval(() => { if (VM.store.currentUser() && $('#rail')) VM.ui.renderNav(); }, 60e3);
@@ -317,6 +333,7 @@
           if (el.querySelector('#loBk').checked) VM.backup.downloadFile();
           VM.store.log('Kết thúc ca', 'Phiên làm việc', `${mine.length} đơn · ${VM.sum(mine, s => s.total)} đ`);
           VM.store.save('logout');
+          await VM.sync.flush(6000); // gửi nốt thay đổi của ca lên máy chủ
           await VM.backup.snapshot('Kết thúc ca');
           close();
           VM.ui.teardown();

@@ -6,7 +6,7 @@ Tài liệu dành cho Khoa Dược và bộ phận CNTT bệnh viện, để ch�
 - dữ liệu hóa đơn và giọng nói **không được rời khỏi bệnh viện**, và không bên nào được thu thập dữ liệu người dùng;
 - độ chính xác phải cao và **có bằng chứng đo được**.
 
-Cập nhật: 17/11/2026.
+Cập nhật: 17/11/2026; mô hình trên máy: 23/11/2026.
 
 ---
 
@@ -52,6 +52,52 @@ Cập nhật: 17/11/2026.
 
 - `npm run eval` chấm mọi nhà cung cấp × mô hình trên cùng bộ mẫu: độ đúng từng trường, tỉ lệ đúng cả 4 trường quyết toán, tỉ lệ đúng tên thuốc, WER / CER, thời gian, chi phí / 1.000 hóa đơn. Bộ mẫu mô phỏng (`npm run eval:samples`) dùng NCC hư cấu; để ra quyết định cần thêm ≥ 30 hóa đơn thật đã che thông tin và ≥ 50 câu nói của dược sĩ (mục 4).
 - Tên mô hình và giá thay đổi nhanh: sửa trong `.env` và `tools/prices.json`, không cần sửa code.
+
+### Mô hình nhỏ chạy ngay trên máy, không cần khóa (23/11/2026)
+
+Khi chưa có khóa AI ngoài, app đọc ảnh hóa đơn bằng **mô hình nhìn ảnh cỡ nhỏ chạy bằng CPU** qua llama.cpp. Ảnh không rời máy, không cần Internet sau khi tải mô hình. `tools/ai-local.mjs` (`npm run ai`, nhấp đúp `chay-ai.bat`) tải llama.cpp bản CPU cho Windows và mô hình GGUF lượng tử Q4_K_M, rồi chạy `llama-server` kiểu OpenAI ở `http://127.0.0.1:8081/v1`. Máy chủ `api/` gọi tới đó như nhà cung cấp `local`.
+
+**Kết quả đo** (23/11/2026, `npm run eval -- --only ocr --cli …`, 15 ảnh hóa đơn mẫu hư cấu: 10 kiểu trình bày `k01–k10` + 1 hóa đơn × 5 chất lượng ảnh `hd01-*`; máy đo: laptop Intel Core i5-1035G1, 4 nhân, RAM 12 GB, không GPU). Đã tính cả bước dọn kết quả (`tidyOcr`: bỏ chữ "MST", ký hiệu `IC26TAA` → `1C26TAA`, ký hiệu ghi nhầm thành tên mẫu → để trống). OpenAI đo ngày 22/11 trên cùng các ảnh, chỉ để so sánh.
+
+| Mô hình | Tải về | RAM trống | Đúng toàn bộ ô | Đầu HĐ | Dòng hàng | **Quyết toán đúng cả 4 trường** | JSON hợp lệ | Thời gian / HĐ (trung vị) |
+|---|---|---|---|---|---|---|---|---|
+| **`qwen3-vl-4b`** (mặc định, máy RAM ≥ 8 GB) | ~3,0 GB | 6 GB | **89,1%** | 85,0% | 90,0% | **46,7%** | 100% | 179 s (~3 phút) |
+| `qwen3-vl-2b` (máy RAM < 8 GB) | ~1,6 GB | 4 GB | 66,9% | 55,0% | 69,4% | 13,3% | 93,3% | 99 s |
+| `qwen3.5-2b` – không khuyến nghị | ~2,0 GB | 4 GB | 60,9% | 47,5% | 63,7% | 20,0% | 93,3% | 88 s |
+| `gemma-3-4b` – không khuyến nghị | ~3,3 GB | 6 GB | 32,3% | 13,3% | 36,3% | 0% | 66,7% | 143 s |
+| *tham chiếu: OpenAI `gpt-4.1-mini` (gửi ảnh ra ngoài)* | – | – | *99,6%* | *98,5%* | *99,8%* | *96,0%* | *100%* | *4 s* |
+
+**Theo kiểu hóa đơn** (đúng toàn bộ ô):
+
+| Kiểu | `qwen3-vl-4b` | `qwen3-vl-2b` | OpenAI |
+|---|---|---|---|
+| k01 mẫu TT78 chuẩn | 87,5% | 70,0% | 100% |
+| k02 lô / HSD nằm trong tên hàng | 87,5% | 0% (hỏng JSON) | 97,5% |
+| k03 chiết khấu, số kiểu `1,250,000` | 87,5% | 92,2% | 100% |
+| k04 khổ ngang 10–12 dòng | 85,2% | 59,1% | 98,9% |
+| k05 phiếu bán hàng khổ hẹp, không VAT | **46,9%** | 34,4% | 100% |
+| k06 song ngữ có ô QR | 97,9% | 81,3% | 100% |
+| k07 bản scan có dấu đỏ + chữ viết tay | 92,5% | 75,0% | 100% |
+| k08 chụp nghiêng | 78,1% | 65,6% | 100% |
+| k09 mờ, tối | 87,5% | 46,4% | 100% |
+| k10 dòng khuyến mại giá 0 + 3 mức thuế | 87,5% | 58,3% | 100% |
+| hd01 rõ / mờ / tối / chụp / xoay | 97,5–100% | 75–92,5% | 97,5–100% |
+
+**Đọc kết quả:**
+
+- `qwen3-vl-4b` là lựa chọn tốt nhất khi không gửi ảnh ra ngoài: đọc đúng ~9/10 ô, luôn trả JSON hợp lệ, đúng số dòng hàng ở mọi mẫu. Nhưng **chỉ ~1/2 hóa đơn đúng đủ cả 4 trường quyết toán**, nên dược sĩ **phải soát** từng hóa đơn (ô do máy đọc vẫn tô vàng như cũ) – dùng để đỡ gõ, không dùng để copy quyết toán thẳng.
+- Lỗi hay gặp của `qwen3-vl-4b`: đọc sai **tháng** của ngày HĐ (11 → 04 / 08 / 09) và đảo ngày ↔ tháng ở **HSD**; tổng thuế / tổng tiền lệch ở mẫu chiết khấu và chụp nghiêng; mất 1 số 0 ở đơn giá / thành tiền; phiếu khổ hẹp (k05) đọc `69.000` thành `69`. Ký hiệu HĐ hay bị ghi thành "HÓA ĐƠN GTGT" (nay tự để trống). App vẫn so tổng các dòng với tổng in trên HĐ và cảnh báo lệch, nên các lỗi số tiền thường lộ ra ngay.
+- Mô hình 2B nhanh gấp đôi nhưng sai nhiều hơn gấp ba (bỏ trống ĐVT, chép MST vào ô số HĐ, sai dấu tiếng Việt): chỉ dùng khi máy ít RAM. Gemma 3 4B và Qwen3.5 2B kém hơn hẳn nên đã xóa khỏi máy này (vẫn tải lại được: `npm run ai -- setup gemma-3-4b`).
+- Máy chỉ có CPU: mỗi hóa đơn ~3 phút (4B), máy vẫn dùng được việc khác nhưng chậm hơn. Quét hàng loạt 10 hóa đơn ≈ 30 phút. Máy có GPU sẽ nhanh hơn nhiều lần (xem dưới).
+- Bộ mẫu là **mô phỏng**; trước khi chốt cần chạy lại trên ≥ 30 hóa đơn thật đã che thông tin (mục 4). Kết quả gộp: `eval/results/2026-11-23_mo-hinh-tren-may.md` (không lên git). Chấm lại không cần chạy lại mô hình: `npm run eval -- --only ocr --rescore <file.json>`.
+
+**Dùng trên máy khác được không?** Được, với 3 điều kiện: Windows 10/11 64-bit (llama.cpp bản tải sẵn là bản Windows x64; macOS / Linux tự cài llama.cpp hoặc Ollama rồi đặt `LOCAL_AI_URL`), Node.js ≥ 22.13 và đủ RAM như bảng trên. Có 3 cách:
+
+1. **Tải lại trên máy đó:** chép repo sang, nhấp đúp `chay-ai.bat`. Lần đầu tự tải llama.cpp + mô hình (cần Internet, ~3,5 GB cho bản 4B; máy tổng RAM < 8 GB tự chọn bản 2B ~2 GB – khi đó đặt `LOCAL_OCR_MODEL=qwen3-vl-2b` trong `.env`). Ổ không đủ chỗ thì báo trước khi tải.
+2. **Chép sẵn, không cần Internet:** chép nguyên thư mục `AI-cuc-bo` (nằm cạnh thư mục repo, gồm `llama/` và `models/`) sang máy kia ở cùng vị trí, hoặc đặt `LOCAL_AI_DIR=<đường dẫn>` trong `.env`.
+3. **Cả khoa dùng chung một máy mạnh:** trên máy đó chạy `npm run ai -- --lan` (nghe ở mọi địa chỉ trong mạng nội bộ); trên các máy khác đặt `LOCAL_AI_URL=http://<ip máy đó>:8081/v1` trong `.env`. Chỉ dùng trong mạng bệnh viện, mở tường lửa đúng cổng 8081 cho dải mạng nội bộ.
+
+Giới hạn: bản Vercel (điện thoại ngoài mạng bệnh viện) **không** gọi được máy trong mạng nội bộ, nên vẫn cần khóa nhà cung cấp ngoài nếu muốn OCR trên bản đó. Máy chỉ có CPU đọc mỗi hóa đơn mất 1–4 phút; quét hàng loạt đọc lần lượt từng file. Máy có GPU NVIDIA dùng bản llama.cpp CUDA (tải từ trang phát hành llama.cpp, giải nén vào `AI-cuc-bo/llama`) sẽ nhanh hơn nhiều lần.
 
 ---
 

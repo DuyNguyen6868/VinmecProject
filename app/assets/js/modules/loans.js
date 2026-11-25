@@ -16,7 +16,13 @@
     cancelled: { label: 'Đã hủy', cls: '', ic: 'x' },
   };
   const TABS = ['open', 'overdue', 'pending', 'settled', 'cancelled', 'all'];
-  const f = { q: '', tab: 'open', store: '' };
+  // f.store = chiều vay theo KHO NHẬN (bên vay): '' cả 2 chiều, 'Y001' Nhà thuốc vay (Y003 → Y001), 'Y003' Kho nội trú vay (Y001 → Y003).
+  // Sổ vay chỉ có 2 kho nên lọc "kho xuất HOẶC kho nhận" như trước luôn ra đủ mọi mã vay – vô tác dụng.
+  const DIR_KEY = 'vmhub.loanDir';
+  const DIRS = [['', 'Cả 2 chiều'], ['Y001', 'Nhà thuốc vay'], ['Y003', 'Kho nội trú vay']];
+  const f = { q: '', tab: 'open', store: (() => { try { const v = localStorage.getItem(DIR_KEY) || ''; return DIRS.some(d => d[0] === v) ? v : ''; } catch (e) { return ''; } })() };
+  const inDir = v => !f.store || v.to === f.store;
+  const dirLabel = () => (DIRS.find(d => d[0] === f.store) || DIRS[0])[1];
   let selected = new Set();   // mã vay đang chọn ở danh sách
   let mode = 'list';          // 'list' | 'new' | 'detail'
   let detailCode = '', justCreated = '';
@@ -63,14 +69,13 @@
       <div class="card">
         <div class="toolbar">
           <div class="input-icon grow">${icon('search')}<input class="input" id="lQ" type="search" placeholder="Mã vay, thuốc, người vay, số CT SAP…" value="${esc(f.q)}"></div>
-          <select class="select" id="lStore" aria-label="Lọc theo kho"><option value="">Cả 2 kho</option>${VM.store.loanStores().map(s => `<option value="${esc(s.code)}" ${f.store === s.code ? 'selected' : ''}>${esc(s.code)} – ${esc(s.name)}</option>`).join('')}</select>
+          <div class="seg l-dir" id="lDir" role="group" aria-label="Lọc theo chiều vay"></div>
         </div>
         <div class="toolbar" style="padding:10px 18px"><div class="seg" id="lTabs"></div><div id="lBulk" style="margin-left:auto"></div></div>
         <div class="table-wrap" id="lTable"></div>
       </div>`;
     $('#lNew').onclick = () => VM.ui.go('loans/new');
     $('#lQ').oninput = VM.debounce(() => { f.q = $('#lQ').value; draw(); }, 150);
-    $('#lStore').onchange = e => { f.store = e.target.value; draw(); };
     $('#lSap').onclick = () => exportTransfer();
     $('#lXls').onclick = exportXls;
     $('#lPrint').onclick = printBook;
@@ -81,14 +86,14 @@
     return () => document.removeEventListener('keydown', key);
   }
 
+  function inTab(v) {
+    if (f.tab === 'open' && !vOpen(v)) return false;
+    if (f.tab === 'overdue' && !v.overdue) return false;
+    if (['pending', 'settled', 'cancelled'].includes(f.tab) && v.status !== f.tab) return false;
+    return true;
+  }
   function filtered() {
-    let vs = VM.store.loanVouchers().filter(v => {
-      if (f.tab === 'open' && !vOpen(v)) return false;
-      if (f.tab === 'overdue' && !v.overdue) return false;
-      if (['pending', 'settled', 'cancelled'].includes(f.tab) && v.status !== f.tab) return false;
-      if (f.store && v.from !== f.store && v.to !== f.store) return false;
-      return true;
-    });
+    let vs = VM.store.loanVouchers().filter(v => inDir(v) && inTab(v));
     if (f.q.trim()) {
       const q = VM.normalize(f.q);
       vs = vs.filter(v => [v.code, v.borrower, v.lender, ...v.lines.flatMap(l => [l.name, l.sap, l.itemCode, l.lot, l.note, ...(l.returns || []).map(r => r.ref)])].some(x => VM.normalize(x).includes(q)));
@@ -96,15 +101,47 @@
     return vs;
   }
 
+  // Trạng thái ở VỊ TRÍ CỐ ĐỊNH (góp ý của khoa): ô trái luôn dành cho "Quá hạn" (để trống nếu chưa quá hạn), ô phải là trạng thái;
+  // cột cuối, giữa dòng: ô "Xác nhận" (chỉ khi chờ xác nhận) + ô "Gạch sổ" / "Đã gạch sổ" / "Đã hủy". Dù chỉ có 1 trạng thái vẫn đúng chỗ.
+  const odPill = since => VM.ui.pill('bad', 'Quá hạn ' + VM.ago(since).replace(' trước', ''), 'alert');
+  const stSlots = (v, st) => `<div class="st-slots"><span class="st-od">${v.overdue ? odPill(v.createdAt) : ''}</span><span class="st-main">${VM.ui.pill(st.cls, st.label, st.ic)}</span></div>`;
+  // Lưu vết: lần gạch sổ cuối (thời điểm + người gạch) / lần hủy của một hoặc nhiều dòng thuốc
+  const lastReturn = lines => lines.flatMap(l => l.returns || []).reduce((a, r) => (!a || String(r.at) > String(a.at) ? r : a), null);
+  const lastCancel = lines => lines.filter(l => l.cancelled).reduce((a, l) => (!a || String(l.cancelledAt) > String(a.cancelledAt) ? l : a), null);
+  const whoWhen = (at, by) => [at ? VM.fmtDT(at) : '', by || ''].filter(Boolean).join(' · ');
+  // Trạng thái đã xong: không phải nút (mờ, không bấm được) + dòng nhỏ "lúc … · người …"
+  function doneTag(cancelled, lines = []) {
+    const x = cancelled ? lastCancel(lines) : lastReturn(lines);
+    const at = x ? (cancelled ? x.cancelledAt : x.at) : '', by = x ? (cancelled ? x.cancelledBy : x.by) || '' : '';
+    const tip = (cancelled ? 'Hủy lúc ' : 'Gạch sổ lúc ') + (whoWhen(at, by) || '—');
+    return `<span class="act-done-w" title="${esc(tip)}"><span class="act-done ${cancelled ? 'off' : ''}" aria-disabled="true">${icon(cancelled ? 'x' : 'checkc', 's')} ${cancelled ? 'Đã hủy' : 'Đã gạch sổ'}</span>${x ? `<small class="act-when">${at ? `<span>${VM.fmtDT(at)}</span>` : ''}${by ? `<span>${esc(by)}</span>` : ''}</small>` : ''}</span>`;
+  }
+  function actSlots(v) {
+    const code = esc(v.code);
+    const conf = v.status === 'pending' && vOpen(v) ? `<button class="btn sm" data-confirm="${code}">${icon('checkc', 's')} Xác nhận</button>` : '';
+    const main = vOpen(v) ? `<button class="btn tonal sm" data-settle="${code}" title="Đã điều chuyển trên SAP">${icon('check', 's')} Gạch sổ</button>` : doneTag(v.status === 'cancelled', v.lines);
+    return `<div class="act-slots"><span class="act-a">${conf}</span><span class="act-b">${main}</span></div>`;
+  }
   function draw() {
     if (!$('#lTable')) return;
-    const all = VM.store.loanVouchers();
+    const every = VM.store.loanVouchers(), all = every.filter(inDir);
+    // Chiều vay: số mã vay của tab đang xem theo từng chiều; KPI + số trên tab bên dưới tính theo chiều đang chọn
+    $('#lDir').innerHTML = DIRS.map(([k, l]) => {
+      const n = every.filter(v => (!k || v.to === k) && inTab(v)).length;
+      const fl = k ? `<span class="l-dir-fl mono">${esc(k === 'Y001' ? 'Y003' : 'Y001')}→${esc(k)}</span>` : '';
+      return `<button type="button" data-d="${k}" class="${f.store === k ? 'active' : ''}" aria-pressed="${f.store === k}" title="${k ? esc(`${l}: kho nhận ${k} – ${VM.store.storeName(k)}`) : 'Mọi mã vay'}">${l}${fl} <span class="cnt">${n}</span></button>`;
+    }).join('');
+    $$('#lDir [data-d]').forEach(b => b.onclick = () => {
+      f.store = b.dataset.d; selected.clear();
+      try { localStorage.setItem(DIR_KEY, f.store); } catch (e) { }
+      draw();
+    });
     const open = all.filter(vOpen), od = open.filter(v => v.overdue), pend_ = all.filter(v => v.status === 'pending');
     const today = VM.ymd();
     const settledToday = all.filter(v => v.lines.some(l => (l.returns || []).some(r => VM.ymd(r.at) === today)));
     $('#lKpis').innerHTML = [
       ['open', 'info', 'clock', 'Mã vay chưa gạch', open.length, ''],
-      ['overdue', od.length ? 'danger' : '', 'alert', `Quá ${S().settings.loanOverdueHours} giờ`, od.length, od.length ? 'color:var(--danger)' : ''],
+      ['overdue', od.length ? 'danger' : '', 'alert', `Quá ${VM.store.overdueText()} chưa gạch`, od.length, od.length ? 'color:var(--danger)' : ''],
       ['pending', 'warn', 'hourglass', 'Chờ xác nhận', pend_.length, ''],
       ['settled', '', 'checkc', 'Có gạch sổ hôm nay', settledToday.length, ''],
     ].map(([t, cls, ic, label, n, style]) => `<button type="button" class="card kpi" data-kt="${t}"><div class="kpi-ic ${cls}">${icon(ic)}</div><div><span>${label}</span><strong style="${style}">${n}</strong></div></button>`).join('');
@@ -117,10 +154,10 @@
     $('#lBulk').innerHTML = selected.size ? `<span class="muted small" style="margin-right:8px">Đã chọn ${selected.size} mã vay</span><button class="btn primary sm" id="lBulkSettle">${icon('check', 's')} Gạch sổ đã chọn</button>` : '';
     if ($('#lBulkSettle')) $('#lBulkSettle').onclick = () => openSettle(S().loans.filter(l => selected.has(group(l)) && isOpen(l)).map(l => l.id));
     if (!list.length) {
-      $('#lTable').innerHTML = VM.ui.empty(f.tab === 'open' ? 'checkc' : 'swap', f.tab === 'open' ? 'Không còn mã vay chưa gạch' : 'Không có mã vay', f.tab === 'open' ? 'Sổ vay đã được gạch hết.' : 'Thử đổi bộ lọc.');
+      $('#lTable').innerHTML = VM.ui.empty(f.tab === 'open' ? 'checkc' : 'swap', (f.tab === 'open' ? 'Không còn mã vay chưa gạch' : 'Không có mã vay') + (f.store ? ` · ${dirLabel()}` : ''), f.tab === 'open' && !f.store ? 'Sổ vay đã được gạch hết.' : 'Thử đổi bộ lọc.');
       return;
     }
-    $('#lTable').innerHTML = `<table class="t v-table"><thead><tr><th style="width:40px"><input type="checkbox" id="lAll" aria-label="Chọn tất cả"></th><th>Mã vay · chiều vay</th><th>Thuốc vay</th><th class="hide-m">Người vay ← cho vay</th><th>Trạng thái</th></tr></thead><tbody>
+    $('#lTable').innerHTML = `<table class="t v-table"><thead><tr><th style="width:40px"><input type="checkbox" id="lAll" aria-label="Chọn tất cả"></th><th>Mã vay · chiều vay</th><th>Thuốc vay</th><th class="hide-m">Người vay ← cho vay</th><th class="v-c-st">Trạng thái</th><th class="v-c-act"><span class="sr-only">Gạch sổ</span></th></tr></thead><tbody>
       ${list.map(v => {
         const st = ST[v.status], act = v.lines.filter(l => !l.cancelled), doneN = act.filter(l => status(l) === 'settled').length;
         const show = v.lines.slice(0, 3), more = v.lines.length - show.length;
@@ -132,18 +169,24 @@
             ${more > 0 ? `<div class="t-sub">+ ${more} thuốc khác</div>` : ''}
             <div class="t-sub show-m">${icon('user', 's')} ${esc(v.borrower)} ← ${esc(v.lender)}</div></td>
           <td class="hide-m"><div class="t-title">${esc(v.borrower)}</div><div class="t-sub">← ${esc(v.lender)}</div></td>
-          <td onclick="event.stopPropagation()"><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${VM.ui.pill(st.cls, st.label, st.ic)}${v.overdue ? VM.ui.pill('bad', 'Quá hạn ' + VM.ago(v.createdAt).replace(' trước', ''), 'alert') : ''}</div>
-            ${v.status === 'partial' ? `<div class="xd"><div class="t-sub" style="margin-top:4px">Đã gạch ${doneN}/${act.length} thuốc</div><div class="progress"><i style="width:${act.length ? doneN / act.length * 100 : 0}%"></i></div></div>` : ''}
-            ${vOpen(v) ? `<div class="actions" style="margin-top:8px;justify-content:flex-start;flex-wrap:wrap">
-              ${v.status === 'pending' ? `<button class="btn sm" data-confirm="${esc(v.code)}">${icon('checkc', 's')} Xác nhận</button>` : ''}
-              <button class="btn tonal sm" data-settle="${esc(v.code)}" title="Đã điều chuyển trên SAP">${icon('check', 's')} Gạch sổ</button></div>` : ''}</td></tr>`;
+          <td class="v-c-st" onclick="event.stopPropagation()">${stSlots(v, st)}
+            ${v.status === 'partial' ? `<div class="xd"><div class="t-sub" style="margin-top:4px">Đã gạch ${doneN}/${act.length} thuốc</div><div class="progress"><i style="width:${act.length ? doneN / act.length * 100 : 0}%"></i></div></div>` : ''}</td>
+          <td class="v-c-act" onclick="event.stopPropagation()">${actSlots(v)}</td></tr>`;
       }).join('')}</tbody></table>`;
     $$('#lTable tr[data-code]').forEach(tr => tr.onclick = () => VM.ui.go('loans/' + tr.dataset.code));
     $$('#lTable [data-settle]').forEach(b => b.onclick = () => openSettle(vLines(b.dataset.settle).filter(isOpen).map(l => l.id)));
     $$('#lTable [data-confirm]').forEach(b => b.onclick = () => confirmVoucher(b.dataset.confirm));
     $$('#lTable [data-sel]').forEach(c => c.onchange = () => { c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel); draw(); });
     const all2 = $('#lAll');
-    if (all2) { const ok = list.filter(vOpen); all2.checked = ok.length > 0 && ok.every(v => selected.has(v.code)); all2.onchange = () => { ok.forEach(v => all2.checked ? selected.add(v.code) : selected.delete(v.code)); draw(); }; }
+    // Ô "chọn tất cả": chỉ tính mã vay còn mở (đã gạch / đã hủy không chọn được → ô mờ, không bấm được)
+    if (all2) {
+      const ok = list.filter(vOpen), on = ok.filter(v => selected.has(v.code)).length;
+      all2.checked = ok.length > 0 && on === ok.length;
+      all2.indeterminate = on > 0 && on < ok.length;
+      all2.disabled = !ok.length;
+      all2.title = !ok.length ? 'Không có mã vay nào cần chọn (đã gạch sổ / đã hủy)' : all2.checked ? 'Bỏ chọn tất cả' : 'Chọn tất cả mã vay đang mở';
+      all2.onchange = () => { const pick = on < ok.length; ok.forEach(v => pick ? selected.add(v.code) : selected.delete(v.code)); draw(); };
+    }
     justCreated = '';
   }
 
@@ -254,9 +297,13 @@
     return false;
   }
 
+  // LOT / HSD ghi theo TỪNG thuốc đã lấy (góp ý của khoa: để file điều chuyển không lệch lô). Nguồn: DataMatrix trên hộp
+  // (chính xác) > danh mục (chỉ gợi ý, phải kiểm tra với hộp thật) > dược sĩ tự nhập. HSD gõ DDMMYY (221126) hay dd/mm/yyyy đều được.
+  const lotSrcOf = (g, p) => g && (g.lot || g.expiry) ? 'gs1' : p && (p.lot || p.expiry) ? 'catalog' : 'manual';
+  const expHint = v => { const d = VM.parseDate(v); return !String(v || '').trim() ? '' : d ? `${VM.fmtDate(d)} · DDMMYY ${VM.ddmmyy(d)}` : 'Chưa đọc được – gõ DDMMYY, VD 221126'; };
   function askQty(p, g, manualName) {
     const lot = (g && g.lot) || (p && p.lot) || '';
-    pend = { p, g, name: p ? p.name : manualName, lot, expiry: (g && g.expiry) || (p && p.expiry) || '' };
+    pend = { p, g, name: p ? p.name : manualName, lot, expiry: (g && g.expiry) || (p && p.expiry) || '', lotSrc: lotSrcOf(g, p) };
     const ex = findItem(pend);
     const base = p ? VM.store.baseUnit(p) : null;
     const big = p ? p.units.filter(x => x.factor > 1).sort((a, b) => b.factor - a.factor)[0] : null;
@@ -272,6 +319,11 @@
         <div class="stepper big"><button type="button" id="lDec" aria-label="Giảm">${icon('minus', 's')}</button><input id="lQty" inputmode="numeric" value="1" aria-label="Số lượng"><button type="button" id="lInc" aria-label="Tăng">${icon('plus', 's')}</button></div>
         ${p ? `<div class="unit-fix"><b>${esc(base.name)}</b><small>ĐVT nhỏ nhất</small></div>` : `<div class="unit-free"><small>ĐVT</small>${VM.ui.unitPick('Viên', 'id="lUnitIn"')}</div>`}
       </div>
+      <div class="lot-row">
+        <div class="field"><label for="lLot">Số lô (LOT)</label><input class="input mono" id="lLot" autocomplete="off" value="${esc(pend.lot)}" placeholder="In trên hộp"></div>
+        <div class="field"><label for="lExp">Hạn dùng (DATE)</label><input class="input mono" id="lExp" autocomplete="off" inputmode="numeric" value="${pend.expiry ? VM.fmtDate(pend.expiry) : ''}" placeholder="DDMMYY, VD 221126"><small class="hint" id="lExpHint">${expHint(pend.expiry)}</small></div>
+      </div>
+      <div class="lot-src ${pend.lotSrc}">${icon(pend.lotSrc === 'gs1' ? 'checkc' : pend.lotSrc === 'catalog' ? 'alert' : 'edit', 's')}<span>${pend.lotSrc === 'gs1' ? 'LOT / HSD đọc từ DataMatrix trên hộp.' : pend.lotSrc === 'catalog' ? '<b>LOT / HSD lấy từ danh mục</b> – kiểm tra với hộp thuốc đã lấy, sửa nếu khác.' : 'Nhập số lô và hạn dùng in trên hộp thuốc đã lấy (dùng cho file điều chuyển SAP).'}</span></div>
       <div class="alert bad hidden" id="nqErr"></div>
       <div class="nl-qty-f">
         <button type="button" class="btn ghost" id="nqCancel">Bỏ thuốc này <kbd class="hide-m">Esc</kbd></button>
@@ -281,12 +333,16 @@
     $('#lInc').onclick = () => step(1); $('#lDec').onclick = () => step(-1);
     qty.onfocus = () => qty.select();
     qty.onkeydown = e => {
-      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (!p && !$('#lUnitIn').value.trim() && /^\d{1,5}$/.test(qty.value.trim())) $('#lUnitIn').focus(); else commitQty(); }
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (!p && !$('#lUnitIn').value.trim() && /^\d{1,5}$/.test(qty.value.trim())) $('#lUnitIn').focus(); else if (pend.lotSrc !== 'gs1' && /^\d{1,5}$/.test(qty.value.trim())) { $('#lLot').focus(); $('#lLot').select(); } else commitQty(); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); step(1); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); step(-1); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeQty(); }
     };
-    if ($('#lUnitIn')) $('#lUnitIn').onkeydown = e => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); commitQty(); } else if (e.key === 'Escape') { e.preventDefault(); closeQty(); } };
+    if ($('#lUnitIn')) $('#lUnitIn').onkeydown = e => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); $('#lLot').focus(); } else if (e.key === 'Escape') { e.preventDefault(); closeQty(); } };
+    const lotKey = next => e => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); next(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeQty(); } };
+    $('#lLot').onkeydown = lotKey(() => { $('#lExp').focus(); $('#lExp').select(); });
+    $('#lExp').onkeydown = lotKey(() => commitQty());
+    $('#lExp').oninput = () => { $('#lExpHint').textContent = expHint($('#lExp').value); };
     VM.ui.bindUnitPick(box);
     $('#nqOk').onclick = commitQty;
     $('#nqCancel').onclick = closeQty;
@@ -313,6 +369,10 @@
     const err = m => { const e = $('#nqErr'); e.innerHTML = icon('alert', 's') + '<span>' + esc(m) + '</span>'; e.classList.remove('hidden'); return false; };
     if (!(n > 0)) { $('#lQty').focus(); return err('Số lượng phải là số nguyên từ 1 trở lên'); }
     if (!pend.p && !$('#lUnitIn').value.trim()) { $('#lUnitIn').focus(); return err('Nhập đơn vị tính cho hàng ngoài danh mục'); }
+    const lotV = $('#lLot').value.trim(), expV = $('#lExp').value.trim(), exp = VM.parseDate(expV);
+    if (expV && !exp) { $('#lExp').focus(); return err('Hạn dùng chưa đọc được – gõ DDMMYY (VD 221126) hoặc dd/mm/yyyy'); }
+    if (lotV !== (pend.lot || '') || exp !== (pend.expiry || '')) pend.lotSrc = 'manual';
+    pend.lot = lotV; pend.expiry = exp;
     addItem(pend, n);
     closeQty();
     return true;
@@ -324,7 +384,7 @@
     if (ex) { ex.qty += n; key = ex.key; }
     else {
       key = VM.uid('d_');
-      D.items.push({ key, productId: x.p ? x.p.id : '', itemCode: x.p ? x.p.code : '', sap: x.p ? (x.p.sap || '') : '', name: x.name, unit: x.p ? VM.store.baseUnit(x.p).name : $('#lUnitIn').value.trim(), qty: n, lot: x.lot, expiry: x.expiry, gs1: !!x.g });
+      D.items.push({ key, productId: x.p ? x.p.id : '', itemCode: x.p ? x.p.code : '', sap: x.p ? (x.p.sap || '') : '', name: x.name, unit: x.p ? VM.store.baseUnit(x.p).name : $('#lUnitIn').value.trim(), qty: n, lot: x.lot, expiry: x.expiry, gs1: !!x.g, lotSrc: x.lotSrc || 'manual' });
     }
     draftSave();
     drawItems(key);
@@ -345,7 +405,8 @@
     if (!n) { $('#nlItems').innerHTML = `<div class="nl-empty">${icon('scan')}<b>Chưa có thuốc nào</b><span>Quét mã trên hộp thuốc để bắt đầu</span></div>`; return; }
     $('#nlItems').innerHTML = D.items.map((x, i) => `<div class="nl-row ${x.key === flashKey ? 'flash' : ''}" data-k="${x.key}">
         <span class="nl-i">${i + 1}</span>
-        <div class="nl-nm"><b>${esc(x.name)}</b>${x.productId ? '' : '<small class="nl-warn">Ngoài danh mục</small>'}</div>
+        <div class="nl-nm"><b>${esc(x.name)}</b>${x.productId ? '' : '<small class="nl-warn">Ngoài danh mục</small>'}
+          <div class="nl-lot ${x.lot && x.expiry ? '' : 'miss'}"><label>LOT<input class="input mono" data-lot value="${esc(x.lot || '')}" aria-label="Số lô ${esc(x.name)}" placeholder="—"></label><label>HSD<input class="input mono" data-exp value="${x.expiry ? VM.ddmmyy(x.expiry) : ''}" inputmode="numeric" aria-label="Hạn dùng ${esc(x.name)} (DDMMYY)" placeholder="DDMMYY"></label>${x.lotSrc === 'catalog' ? '<span class="nl-chk" title="LOT / HSD lấy từ danh mục – kiểm tra với hộp thật">kiểm tra</span>' : ''}</div></div>
         <div class="stepper"><button type="button" data-dec aria-label="Giảm">${icon('minus', 's')}</button><input data-q value="${x.qty}" inputmode="numeric" aria-label="Số lượng ${esc(x.name)}"><button type="button" data-inc aria-label="Tăng">${icon('plus', 's')}</button></div>
         <span class="nl-u">${esc(unitL(x.unit))}</span>
         <button type="button" class="btn ghost icon sm" data-rm title="Bỏ thuốc này" aria-label="Bỏ ${esc(x.name)}">${icon('trash', 's')}</button>
@@ -359,6 +420,15 @@
       inp.onchange = () => setQ(VM.parseNum(inp.value));
       inp.onkeydown = e => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); setQ(VM.parseNum(inp.value)); const i = $('#lItem'); if (i) i.focus(); } };
       row.querySelector('[data-rm]').onclick = () => { D.items = D.items.filter(x => x !== it); draftSave(); drawItems(); VM.ui.toast(`Đã bỏ ${it.name} khỏi mã vay`); };
+      const lotIn = row.querySelector('[data-lot]'), expIn = row.querySelector('[data-exp]');
+      const mark = () => { row.querySelector('.nl-lot').classList.toggle('miss', !(it.lot && it.expiry)); const c = row.querySelector('.nl-chk'); if (c) c.remove(); };
+      lotIn.onchange = () => { it.lot = lotIn.value.trim(); it.lotSrc = 'manual'; mark(); draftSave(); };
+      expIn.onchange = () => {
+        const v = expIn.value.trim(), d = VM.parseDate(v);
+        if (v && !d) { expIn.classList.add('bad'); VM.ui.toast('Hạn dùng chưa đọc được – gõ DDMMYY, VD 221126', 'warn', 4000); return; }
+        expIn.classList.remove('bad'); it.expiry = d; it.lotSrc = 'manual'; expIn.value = d ? VM.ddmmyy(d) : ''; mark(); draftSave();
+      };
+      [lotIn, expIn].forEach(x => x.onkeydown = e => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); x.dispatchEvent(new Event('change')); (x === lotIn ? expIn : $('#lItem')).focus(); } });
     });
   }
 
@@ -385,7 +455,8 @@
     $('#nlBody').innerHTML = `
       <div class="nl-sum">
         <div class="nl-list-h"><b>${D.items.length} thuốc trong mã vay</b><button type="button" class="linkbtn" id="nwEdit">Sửa danh sách</button></div>
-        <ol class="nl-sum-list">${D.items.map(x => `<li><span class="nm">${esc(x.name)}</span><b>${num(x.qty)} ${esc(unitL(x.unit))}</b></li>`).join('')}</ol>
+        <ol class="nl-sum-list">${D.items.map(x => `<li><span class="nm">${esc(x.name)}<small class="${x.lot && x.expiry ? 'muted' : 'nl-warn'}">${x.lot || x.expiry ? `LOT ${esc(x.lot || '—')} · HSD ${x.expiry ? VM.ddmmyy(x.expiry) : '—'}` : 'Chưa có LOT / HSD'}</small></span><b>${num(x.qty)} ${esc(unitL(x.unit))}</b></li>`).join('')}</ol>
+        ${D.items.some(x => !x.lot || !x.expiry) ? `<div class="alert warn" style="margin-top:10px">${icon('alert', 's')}<span>Có thuốc chưa có <b>LOT / HSD</b> – bấm “Sửa danh sách” để nhập cho đúng hộp đã lấy, nếu không file điều chuyển SAP sẽ để trống ô LOT / DATE.</span></div>` : ''}
       </div>
       <div class="nl-sec">
         <div class="step-l">Chiều vay <span class="muted small" style="font-weight:400">– bấm để đảo chiều</span></div>
@@ -502,14 +573,14 @@
         <div class="ld-h1">
           <div class="kpi-ic info">${icon('swap')}</div>
           <div class="ld-h1-t"><small>Mã vay</small><h2 class="mono">${esc(v.code)}</h2></div>
-          <div class="ld-pills">${VM.ui.pill(st.cls, st.label, st.ic)}${v.overdue ? VM.ui.pill('bad', 'Quá hạn ' + VM.ago(v.createdAt).replace(' trước', ''), 'alert') : ''}</div>
+          <div class="ld-pills">${stSlots(v, st)}</div>
         </div>
         <dl class="ld-meta">
           <div><dt>Chiều vay</dt><dd><span class="flow"><span class="store">${esc(v.from)}</span>${icon('arrowr', 's')}<span class="store">${esc(v.to)}</span></span><small>${esc(VM.store.storeName(v.from))} cho ${esc(VM.store.storeName(v.to))} vay</small></dd></div>
           <div><dt>Người vay</dt><dd>${esc(v.borrower)}</dd></div>
           <div><dt>Người cho vay</dt><dd>${esc(v.lender)}<small>${pendingN ? 'Chưa xác nhận giao' : `Đã xác nhận ${VM.fmtDT(v.lines[0].confirmedAt)}`}</small></dd></div>
           <div><dt>Tạo lúc</dt><dd>${VM.fmtDT(v.createdAt)}<small>${esc(v.createdBy || '')}</small></dd></div>
-          <div><dt>Tiến độ gạch sổ</dt><dd>${doneN}/${act.length} thuốc<div class="progress"><i style="width:${act.length ? doneN / act.length * 100 : 0}%"></i></div></dd></div>
+          <div><dt>Tiến độ gạch sổ</dt><dd>${doneN}/${act.length} thuốc<div class="progress"><i style="width:${act.length ? doneN / act.length * 100 : 0}%"></i></div>${(r => r ? `<small>${v.status === 'settled' ? 'Hoàn tất' : 'Gạch lần cuối'} ${esc(whoWhen(r.at, r.by))}</small>` : '')(lastReturn(act))}</dd></div>
         </dl>
         ${vOpen(v) ? `<div class="ld-acts">
           ${canCancel ? `<button class="btn ghost danger-t" id="ldCancel" style="margin-right:auto">${icon('x', 's')} Hủy mã vay</button>` : ''}
@@ -535,20 +606,20 @@
         <div class="ld-l-top">
           <span class="nl-i">${i + 1}</span>
           <div class="ld-l-nm"><b class="${s === 'cancelled' ? 'strike' : ''}">${esc(l.name)}</b>
-            <div class="ld-l-pills">${VM.ui.pill(st.cls, st.label, st.ic)}${l.sapExport && isOpen(l) ? `<span title="Đã xuất file điều chuyển ${VM.fmtDT(l.sapExport.at)} – ${esc(l.sapExport.by)}">${VM.ui.pill('', 'Đã xuất ĐC', 'sheet')}</span>` : ''}</div></div>
+            <div class="ld-l-pills st-slots"><span class="st-od">${overdue(l) ? odPill(l.createdAt) : ''}</span><span class="st-main">${VM.ui.pill(st.cls, st.label, st.ic)}</span><span class="st-x">${l.sapExport && isOpen(l) ? `<span title="Đã xuất file điều chuyển ${VM.fmtDT(l.sapExport.at)} – ${esc(l.sapExport.by)}">${VM.ui.pill('', 'Đã xuất ĐC', 'sheet')}</span>` : ''}</span></div></div>
           <div class="ld-l-q"><span class="qty-big">${num(l.qty)}</span> <span class="muted small">${esc(u)}</span>${s === 'partial' ? `<small>Còn ${num(rem)} ${esc(u)}</small><div class="progress"><i style="width:${(l.qty - rem) / l.qty * 100}%"></i></div>` : ''}</div>
         </div>
         <dl class="ld-params">
           <div><dt>Mã SAP</dt><dd class="mono">${l.sap ? esc(l.sap) : miss('Chưa có – cần để xuất file điều chuyển')}</dd></div>
           <div><dt>Mã hàng</dt><dd class="mono">${l.itemCode ? esc(l.itemCode) : miss('Ngoài danh mục')}</dd></div>
-          <div><dt>Số lô</dt><dd class="mono">${esc(l.lot || '—')}</dd></div>
-          <div><dt>Hạn dùng</dt><dd>${VM.fmtDate(l.expiry) || '—'}</dd></div>
+          <div><dt>Số lô (LOT)</dt><dd class="mono">${l.lot ? esc(l.lot) : (s === 'cancelled' ? '—' : miss('Chưa có – cần cho file điều chuyển'))}</dd></div>
+          <div><dt>Hạn dùng (DATE)</dt><dd>${l.expiry ? `${VM.fmtDate(l.expiry)} <span class="muted small mono" title="Định dạng nhập vào tool">${VM.ddmmyy(l.expiry)}</span>` : (s === 'cancelled' ? '—' : miss('Chưa có – cần cho file điều chuyển'))}</dd></div>
           <div class="wide"><dt>Ghi chú / lưu ý</dt><dd>${l.note ? esc(l.note) : '<span class="muted">—</span>'}</dd></div>
         </dl>
         <div class="ld-l-acts">
-          ${isOpen(l) ? `<button class="btn tonal sm" data-settle="${l.id}">${icon('check', 's')} Gạch sổ</button>` : ''}
           ${!l.cancelled ? `<button class="btn ghost sm" data-edit="${l.id}">${icon('edit', 's')} Sửa thông số</button>` : ''}
           ${isOpen(l) && !(l.returns || []).length && activeN > 1 ? `<button class="btn ghost sm danger-t" data-cancel-line="${l.id}">${icon('x', 's')} Hủy thuốc này</button>` : ''}
+          <span class="act-b ld-act-b">${isOpen(l) ? `<button class="btn tonal sm" data-settle="${l.id}">${icon('check', 's')} Gạch sổ</button>` : doneTag(s === 'cancelled', [l])}</span>
         </div>
       </div>
       <div class="ld-l-hist"><div class="label-t">Lịch sử truy xuất</div><ul class="timeline">${timeline(l).map(x => `<li class="${x.on ? 'on' : ''} ${x.cur ? 'cur' : ''}"><span class="tdot">${x.on ? icon('check') : ''}</span><b>${x.t}</b><small>${x.d || ''}</small></li>`).join('')}</ul></div>
@@ -565,7 +636,7 @@
     ev.sort((a, b) => String(a.at).localeCompare(String(b.at)));
     const out = ev.map(x => Object.assign({ on: true }, x));
     if (s === 'cancelled') out.push({ on: false, t: 'Đã hủy', d: `${esc(l.cancelledBy || '')} · ${VM.fmtDT(l.cancelledAt)} · ${esc(l.cancelReason || '')}` });
-    else if (s === 'settled') out.push({ on: true, t: 'Hoàn tất – đã gạch sổ', d: '' });
+    else if (s === 'settled') { const r = lastReturn([l]); out.push({ on: true, t: 'Hoàn tất – đã gạch sổ', d: r ? `${esc(r.by || '')} · ${VM.fmtDT(r.at)}` : '' }); }
     else if (s === 'pending') out.push({ cur: true, t: 'Chờ bên cho vay xác nhận', d: esc(l.lender) });
     else out.push({ cur: true, t: `Còn ${num(remaining(l))} ${u} chưa điều chuyển`, d: overdue(l) ? '<b style="color:var(--danger)">Quá hạn</b>' : '' });
     return out;
@@ -711,14 +782,16 @@
     else if (l.from === l.to) errs.push('Kho xuất trùng kho nhận');
     if (!(qty > 0)) errs.push('Số lượng = 0');
     if (conv === '?') errs.push(`Không quy đổi được “${l.unit}” về ĐVT nhỏ nhất – kiểm tra danh mục`);
-    const row = [sap, (p && p.name) || l.name, qty, l.from, l.to, cfg.fillLot ? (l.lot || '') : '', cfg.fillLot ? VM.fmtDate(l.expiry) : '', cfg.plant, cfg.fundsCenter];
-    return { l, row, unit, conv: conv === '?' ? '' : conv, errs };
+    // DATE theo DDMMYY (VD 221126) – định dạng tool điều chuyển nhận, giữ dạng chữ để không mất số 0 đầu (051126)
+    const row = [sap, (p && p.name) || l.name, qty, l.from, l.to, cfg.fillLot ? (l.lot || '') : '', cfg.fillLot ? VM.ddmmyy(l.expiry) : '', cfg.plant, cfg.fundsCenter];
+    const lotMiss = cfg.fillLot && (!l.lot || !l.expiry);
+    return { l, row, unit, conv: conv === '?' ? '' : conv, errs, lotMiss };
   }
 
   // srcLines: danh sách dòng thuốc cụ thể (trang chi tiết). Không truyền → mã vay đang chọn, hoặc tất cả dòng đang mở.
   function exportTransfer(srcLines) {
     const explicit = !!srcLines || selected.size > 0;
-    const src = srcLines || (selected.size ? S().loans.filter(l => selected.has(group(l)) && isOpen(l)) : S().loans.filter(isOpen));
+    const src = srcLines || (selected.size ? S().loans.filter(l => selected.has(group(l)) && isOpen(l)) : S().loans.filter(l => isOpen(l) && (!f.store || l.to === f.store)));
     if (!src.length) { VM.ui.toast('Không có thuốc nào đang mở để điều chuyển', 'warn'); return; }
     const cfg = Object.assign({}, S().settings.transfer);
     const chosen = new Set(src.filter(l => explicit || !l.sapExport).map(l => l.id));
@@ -726,12 +799,12 @@
     let lines = [];
     VM.ui.modal({
       title: 'File điều chuyển SAP', ic: 'sheet', size: 'xl',
-      sub: `${src.length} thuốc · ${nV} mã vay ${explicit ? 'đã chọn' : 'đang mở'} · cột đúng thứ tự của tool điều chuyển: <span class="mono">${TRANSFER_HEAD.join(' / ')}</span>`,
+      sub: `${src.length} thuốc · ${nV} mã vay ${explicit ? 'đã chọn' : 'đang mở'}${!explicit && f.store ? ` · ${esc(dirLabel())}` : ''} · cột đúng thứ tự của tool điều chuyển: <span class="mono">${TRANSFER_HEAD.join(' / ')}</span>`,
       body: `<div class="tr-opts">
           <div class="field"><label>Số lượng tính theo</label><div class="seg" id="trUnit"><button type="button" data-u="base">ĐVT nhỏ nhất (quy đổi)</button><button type="button" data-u="loan">ĐVT ghi trên phiếu</button></div></div>
           <div class="field"><label>plans (cố định)</label><input class="input mono" id="trPlant" value="${esc(cfg.plant)}" style="width:120px"></div>
           <div class="field"><label>Funds center (cố định)</label><input class="input mono" id="trFunds" value="${esc(cfg.fundsCenter)}" style="width:140px"></div>
-          <label class="check"><input type="checkbox" id="trLot" ${cfg.fillLot ? 'checked' : ''}> Điền LOT / DATE đã ghi trên phiếu <span class="muted small">(bỏ trống nếu lấy từ file khác)</span></label>
+          <label class="check"><input type="checkbox" id="trLot" ${cfg.fillLot ? 'checked' : ''}> Điền LOT / DATE của từng thuốc đã lấy <span class="muted small">(DATE dạng DDMMYY, VD 221126)</span></label>
         </div>
         <div class="table-wrap tr-table"><table class="t"><thead><tr><th style="width:36px"><input type="checkbox" id="trAll" aria-label="Chọn tất cả"></th>${TRANSFER_HEAD.map((h, i) => `<th class="${i === 2 ? 'num' : ''} ${i >= 5 ? 'tr-dim' : 'tr-key'}">${h}</th>`).join('')}<th>Mã vay</th></tr></thead><tbody id="trBody"></tbody></table></div>
         <div id="trMsg" style="margin-top:12px"></div>`,
@@ -752,7 +825,7 @@
               <td>${esc(row[1])}</td>
               <td class="num"><b>${num(row[2])}</b> <span class="muted small">${esc(unitL(unit))}</span>${conv ? `<div class="t-sub">${esc(conv)}</div>` : ''}</td>
               <td class="mono strong">${esc(row[3])}</td><td class="mono strong">${esc(row[4])}</td>
-              <td class="mono tr-dim">${esc(row[5]) || '<span class="muted">trống</span>'}</td><td class="tr-dim">${esc(row[6]) || '<span class="muted">trống</span>'}</td>
+              <td class="mono ${cfg.fillLot ? 'tr-key' : 'tr-dim'}">${esc(row[5]) || (cfg.fillLot ? '<span class="tr-miss">thiếu</span>' : '<span class="muted">trống</span>')}</td><td class="mono ${cfg.fillLot ? 'tr-key' : 'tr-dim'}">${esc(row[6]) || (cfg.fillLot ? '<span class="tr-miss">thiếu</span>' : '<span class="muted">trống</span>')}</td>
               <td class="mono tr-dim">${esc(row[7])}</td><td class="mono tr-dim">${esc(row[8])}</td>
               <td><span class="mono small">${esc(group(l))}</span>${l.sapExport ? `<div class="t-sub" style="color:var(--warn)">Đã xuất ${VM.fmtDT(l.sapExport.at)}</div>` : ''}${status(l) === 'pending' ? '<div class="t-sub">Chưa xác nhận giao</div>' : ''}${errs.length ? `<div class="t-sub" style="color:var(--danger)">${errs.map(esc).join(' · ')}</div>` : ''}</td></tr>`;
           }).join('');
@@ -760,9 +833,10 @@
           const ok = lines.filter(x => !x.errs.length), sel = ok.filter(x => chosen.has(x.l.id));
           const all = q('#trAll'); all.checked = ok.length > 0 && sel.length === ok.length; all.disabled = !ok.length;
           all.onchange = () => { ok.forEach(x => all.checked ? chosen.add(x.l.id) : chosen.delete(x.l.id)); drawT(); };
-          const bad = lines.length - ok.length, again = sel.filter(x => x.l.sapExport).length;
+          const bad = lines.length - ok.length, again = sel.filter(x => x.l.sapExport).length, noLot = sel.filter(x => x.lotMiss).length;
           q('#trMsg').innerHTML = [
             bad ? `<div class="alert bad">${icon('alert', 's')}<span><b>${bad} thuốc không xuất được</b> (thiếu mã SAP / kho / ĐVT). Bổ sung ở trang chi tiết mã vay (“Sửa thông số”) hoặc trong Danh mục rồi mở lại.</span></div>` : '',
+            noLot ? `<div class="alert warn" style="margin-top:8px">${icon('alert', 's')}<span><b>${noLot} thuốc chưa có LOT / HSD</b> – ô LOT / DATE sẽ để trống. Nhập ở trang chi tiết mã vay (“Sửa thông số”) theo đúng hộp đã lấy để điều chuyển không lệch lô.</span></div>` : '',
             again ? `<div class="alert warn" style="margin-top:8px">${icon('alert', 's')}<span><b>${again} thuốc đã từng xuất file điều chuyển.</b> Kiểm tra trên SAP để tránh điều chuyển hai lần.</span></div>` : '',
           ].join('');
           q('#trCount').textContent = `Sẽ xuất ${sel.length} dòng`;
@@ -789,8 +863,8 @@
         };
         q('[data-copy]').onclick = async () => {
           const sel = pickRows(); if (!sel.length) return;
-          // Mã SAP / kho / LOT giữ dạng chữ; số lượng là số; DATE là ngày thật khi dán vào Excel
-          const ok = await VM.copyCells(sel.map(({ l, row }) => [{ text: row[0] }, row[1], row[2], { text: row[3] }, { text: row[4] }, { text: row[5] }, { text: row[6], date: row[6] ? (l.expiry || '').slice(0, 10) : '' }, { text: row[7] }, { text: row[8] }]));
+          // Mã SAP / kho / LOT / DATE (DDMMYY) giữ dạng chữ – không mất số 0 đầu; số lượng là số
+          const ok = await VM.copyCells(sel.map(({ row }) => [{ text: row[0] }, row[1], row[2], { text: row[3] }, { text: row[4] }, { text: row[5] }, { text: row[6] }, { text: row[7] }, { text: row[8] }]));
           if (!ok) { VM.ui.toast('Trình duyệt chặn sao chép – dùng “Tải file Excel”', 'bad'); return; }
           finish(sel, 'copy'); close(); refresh();
           VM.ui.done(`Đã copy ${sel.length} dòng điều chuyển`, 'Dán vào ô đầu tiên của tool điều chuyển (không kèm tiêu đề)');
@@ -803,16 +877,16 @@
   function exportXls() {
     const vs = filtered(), list = vs.flatMap(v => v.lines);
     VM.xlsx.exportXlsx({
-      'Mã vay': [['Mã vay', 'Ngày giờ', 'Số thuốc', 'Bên cho vay', 'Bên vay', 'Người vay', 'Người cho vay', 'Trạng thái', 'Đã gạch (thuốc)'],
-        ...vs.map(v => { const act = v.lines.filter(l => !l.cancelled); return [{ text: v.code }, VM.fmtDT(v.createdAt), v.lines.length, { text: v.from }, { text: v.to }, v.borrower, v.lender, ST[v.status].label, `${act.filter(l => status(l) === 'settled').length}/${act.length}`]; })],
+      'Mã vay': [['Mã vay', 'Ngày giờ', 'Số thuốc', 'Bên cho vay', 'Bên vay', 'Người vay', 'Người cho vay', 'Trạng thái', 'Đã gạch (thuốc)', 'Gạch sổ lần cuối lúc', 'Người gạch sổ'],
+        ...vs.map(v => { const act = v.lines.filter(l => !l.cancelled), r = lastReturn(act); return [{ text: v.code }, VM.fmtDT(v.createdAt), v.lines.length, { text: v.from }, { text: v.to }, v.borrower, v.lender, ST[v.status].label, `${act.filter(l => status(l) === 'settled').length}/${act.length}`, r ? VM.fmtDT(r.at) : '', r ? r.by || '' : '']; })],
       'Sổ vay thuốc': [['Mã vay', 'STT', 'Ngày giờ', 'Thuốc', 'Mã hàng', 'Mã SAP', 'ĐVT', 'Số lượng', 'Đã gạch', 'Còn lại', 'Bên cho vay', 'Bên vay', 'Người vay', 'Người cho vay', 'Lô', 'Hạn dùng', 'Xác nhận bởi', 'Xác nhận lúc', 'Trạng thái', 'Xuất file điều chuyển lúc', 'Số CT SAP', 'Ghi chú'],
         ...list.map(l => [group(l), l.line || 1, VM.fmtDT(l.createdAt), l.name, l.itemCode, l.sap, l.unit, l.qty, l.qty - remaining(l), remaining(l), l.from, l.to, l.borrower, l.lender, l.lot, VM.fmtDate(l.expiry), l.confirmedBy, VM.fmtDT(l.confirmedAt), ST[status(l)].label, l.sapExport ? VM.fmtDT(l.sapExport.at) : '', (l.returns || []).map(r => r.ref).filter(Boolean).join(', '), l.note])],
       'Lịch sử gạch sổ': [['Mã vay', 'Thuốc', 'Thời gian', 'Số lượng', 'Số CT SAP', 'Người thực hiện', 'Ghi chú'], ...list.flatMap(l => (l.returns || []).map(r => [group(l), l.name, VM.fmtDT(r.at), r.qty, r.ref, r.by, r.note]))],
-    }, `so_vay_thuoc_${VM.fileStamp()}.xlsx`);
+    }, `so_vay_thuoc_${f.store ? f.store + '_' : ''}${VM.fileStamp()}.xlsx`);
   }
   function printBook() {
     const vs = filtered().slice().reverse();
-    VM.ui.print(`<h2>SỔ VAY THUỐC – ${esc(S().settings.pharmacyName).toUpperCase()}</h2><div>In lúc ${VM.fmtDT(new Date())} · ${vs.length} mã vay</div>
+    VM.ui.print(`<h2>SỔ VAY THUỐC – ${esc(S().settings.pharmacyName).toUpperCase()}</h2><div>In lúc ${VM.fmtDT(new Date())} · ${vs.length} mã vay${f.store ? ` · ${esc(dirLabel())} (${f.store === 'Y001' ? 'Y003 → Y001' : 'Y001 → Y003'})` : ''}</div>
       <table><thead><tr><th>STT</th><th>Ngày</th><th>Mã vay</th><th>Tên thuốc</th><th>ĐVT</th><th>SL</th><th>Cho vay → Vay</th><th>Người vay</th><th>Người cho vay</th><th>Trạng thái / CT SAP</th><th>Ký xác nhận</th></tr></thead><tbody>
       ${vs.map((v, i) => v.lines.map((l, k) => `<tr>${k === 0 ? `<td rowspan="${v.lines.length}">${i + 1}</td><td rowspan="${v.lines.length}">${VM.fmtDate(v.createdAt)}<br>${VM.fmtTime(v.createdAt)}</td><td rowspan="${v.lines.length}">${esc(v.code)}</td>` : ''}<td>${esc(l.name)}<br><small>Lô ${esc(l.lot || '—')}</small></td><td>${esc(l.unit)}</td><td>${l.qty}</td>${k === 0 ? `<td rowspan="${v.lines.length}">${esc(v.from)} → ${esc(v.to)}</td><td rowspan="${v.lines.length}">${esc(v.borrower)}</td><td rowspan="${v.lines.length}">${esc(v.lender)}</td>` : ''}<td>${ST[status(l)].label}<br><small>${(l.returns || []).map(r => esc(r.ref)).filter(Boolean).join(', ')}</small></td>${k === 0 ? `<td rowspan="${v.lines.length}" style="width:90px"></td>` : ''}</tr>`).join('')).join('')}
       </tbody></table>`);
@@ -854,7 +928,7 @@
 
   VM.loans = { focusForm: () => VM.ui.go('loans/new'), openScanner };
   VM.ui.register({
-    id: 'loans', title: 'Sổ vay thuốc', group: 'loans', icon: 'swap', render, detail: true,
+    id: 'loans', title: 'Sổ vay thuốc', group: 'loans', icon: 'swap', perm: 'loans', render, detail: true,
     keys: [['N', 'Tạo mã vay mới'], ['Enter', 'Thêm thuốc / sang ô kế tiếp'], ['Esc', 'Bỏ thuốc vừa quét'], ['Ctrl+Enter', 'Hoàn thành / Lưu mã vay']],
     tourKey: () => mode === 'list' ? 'loans' : 'loans:' + mode,
     tour: () => mode === 'new' ? [

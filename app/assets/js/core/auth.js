@@ -33,9 +33,11 @@
   }
 
   // Thông tin người dùng từ máy chủ → bản lưu cục bộ (vmhub.session) mà các màn hình đang dùng
+  // role = chức danh để hiện (VD "Dược sĩ nhà thuốc"); roleKey = admin | head | pharmacist; perms = quyền theo chức năng
   const toLocal = u => ({
-    id: u.id, username: u.username, name: u.name, role: u.title || (u.head ? 'Trưởng khoa Dược' : 'Dược sĩ'), store: u.store || 'Y001',
-    head: !!u.head, admin: !!u.head, facility: u.facility, facilityName: u.facilityName || u.facility, loginAt: VM.iso(),
+    id: u.id, username: u.username, name: u.name, role: u.title || u.roleLabel || (u.head ? 'Trưởng khoa Dược' : 'Dược sĩ'), store: u.store || 'Y001',
+    roleKey: u.role || (u.head ? 'head' : 'pharmacist'), roleLabel: u.roleLabel || '', head: !!u.head, admin: !!u.admin,
+    perms: Array.isArray(u.perms) ? u.perms.slice() : undefined, facility: u.facility, facilityName: u.facilityName || u.facility, loginAt: VM.iso(),
   });
 
   const lastFacility = () => { try { return JSON.parse(localStorage.getItem(FAC) || 'null'); } catch (_) { return null; } };

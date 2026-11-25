@@ -7,14 +7,20 @@
 // Tạo nhanh bộ mẫu mô phỏng: npm run eval:samples
 //
 // Tùy chọn: --only ocr|stt   --provider openai,gemini   --model <tên>   --runs 2   --limit 5   --delay 1500
+//   --match "^k|clean"   chỉ lấy mẫu có tên khớp biểu thức
+//   --rescore a.json,b.json   chấm lại chữ đã lưu ở các lần chạy trước (không gọi lại mô hình), gộp thành một bảng
+//   --cli qwen3-vl-4b,qwen3-vl-2b   chấm mô hình chạy trên máy bằng llama.cpp (npm run ai -- setup), không cần máy chủ / khóa
+//   --out <thư mục>      nơi ghi kết quả (mặc định eval/results)
 // Kết quả: eval/results/<thời điểm>.json (từng lần gọi) và .md (bảng tổng hợp). Không in khóa API ra màn hình.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, loadEnv } from './_env.mjs';
+import { tidyOcr } from '../api/_prompt.js';
 
 loadEnv();
-const { PROVIDERS, ORDER } = await import(pathToFileURL(path.join(ROOT, 'api', '_providers.js')).href);
+const { PROVIDERS: P0, ORDER: O0 } = await import(pathToFileURL(path.join(ROOT, 'api', '_providers.js')).href);
+const PROVIDERS = { ...P0 }, ORDER = [...O0];
 
 // ---------- tham số ----------
 const argv = process.argv.slice(2);
@@ -26,7 +32,14 @@ const RUNS = Math.max(1, +opt('runs', 1) || 1);
 const LIMIT = +opt('limit', 0) || 0;
 const DELAY = +opt('delay', 0) || 0;
 const SAMPLES = path.resolve(ROOT, opt('samples', 'eval/samples'));
-const OUT = path.join(ROOT, 'eval', 'results');
+const OUT = path.resolve(ROOT, opt('out', 'eval/results'));
+const MATCH = opt('match', '') ? new RegExp(opt('match', ''), 'i') : null;
+if (opt('cli', '')) {
+  const { cliProvider } = await import(pathToFileURL(path.join(ROOT, 'tools', 'ai-local.mjs')).href);
+  PROVIDERS.cli = cliProvider(opt('cli', '').split(',').map(x => x.trim()).filter(Boolean));
+  ORDER.push('cli');
+  if (!WANT.length) WANT.push('cli');
+}
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -89,7 +102,7 @@ function same(a, b, kind) {
 }
 function parseJson(txt) { const a = txt.indexOf('{'), b = txt.lastIndexOf('}'); if (a < 0 || b < a) return null; try { return JSON.parse(txt.slice(a, b + 1)); } catch { return null; } }
 function scoreOcr(truth, txt) {
-  const got = parseJson(txt);
+  const got = tidyOcr(parseJson(txt)); // chấm trên kết quả đã dọn, đúng như app hiện cho dược sĩ
   const r = { json: !!got, head: [0, 0], line: [0, 0], wrong: [], lines: [(truth.lines || []).length, got && Array.isArray(got.lines) ? got.lines.length : 0], nameSim: [] };
   for (const [k, kind] of HEAD) if (has(truth[k], kind)) { r.head[1]++; if (got && same(truth[k], got[k], kind)) r.head[0]++; else r.wrong.push(`${k}: "${truth[k]}" → "${got ? got[k] ?? '' : ''}"`); }
   const gl = got && Array.isArray(got.lines) ? got.lines : [];
@@ -137,7 +150,7 @@ function samples(kind) {
   const exts = kind === 'ocr' ? ['.jpg', '.jpeg', '.png', '.webp'] : ['.wav', '.mp3', '.m4a', '.webm', '.ogg'];
   const out = [];
   for (const f of fs.readdirSync(dir).sort()) {
-    const ext = path.extname(f).toLowerCase(); if (!exts.includes(ext)) continue;
+    const ext = path.extname(f).toLowerCase(); if (!exts.includes(ext) || (MATCH && !MATCH.test(f))) continue;
     const base = path.join(dir, f.slice(0, -ext.length)), truthFile = base + (kind === 'ocr' ? '.json' : '.txt');
     if (!fs.existsSync(truthFile)) { console.warn(`  bỏ qua ${f}: thiếu ${path.basename(truthFile)}`); continue; }
     const tag = (f.slice(0, -ext.length).split('-').slice(1).join('-')) || 'mặc định';
@@ -225,7 +238,7 @@ function report(sum, meta) {
   if (ocr.length) {
     L.push('## OCR hóa đơn', '', 'Xếp theo độ chính xác toàn bộ ô. "Quyết toán đúng" = Số HĐ, ngày HĐ, tổng SL và tổng tiền đều đúng – đủ để copy quyết toán không phải sửa.', '');
     L.push('| Nhà cung cấp / mô hình | Toàn bộ ô | Đầu HĐ | Dòng hàng | Quyết toán đúng | Đúng số dòng | JSON hợp lệ | Thời gian (trung vị / p90) | Chi phí / 1.000 HĐ | Lỗi gọi |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
-    for (const s of ocr) L.push(`| ${s.provider} / \`${s.model}\` | **${fmtPct(s.all)}** | ${fmtPct(s.head)} | ${fmtPct(s.line)} | ${fmtPct(s.settle)} | ${fmtPct(s.lineCount)} | ${fmtPct(s.json)} | ${fmtMs(s.msMed)} / ${fmtMs(s.msP90)} | ${s.cost1k == null ? 'chưa có giá' : '$' + s.cost1k.toFixed(2)} | ${s.errors}/${s.n} |`);
+    for (const s of ocr) L.push(`| ${s.provider} / \`${s.model}\` | **${fmtPct(s.all)}** | ${fmtPct(s.head)} | ${fmtPct(s.line)} | ${fmtPct(s.settle)} | ${fmtPct(s.lineCount)} | ${fmtPct(s.json)} | ${fmtMs(s.msMed)} / ${fmtMs(s.msP90)} | ${s.provider === 'cli' || s.provider === 'local' ? '0 (chạy trên máy)' : s.cost1k == null ? 'chưa có giá' : '$' + s.cost1k.toFixed(2)} | ${s.errors}/${s.n} |`);
     const tags = [...new Set(ocr.flatMap(s => Object.keys(s.byTag)))];
     if (tags.length > 1) {
       L.push('', '**Theo chất lượng ảnh** (độ chính xác toàn bộ ô):', '', `| Mô hình | ${tags.join(' | ')} |`, `| --- |${tags.map(() => ' --- |').join('')}`);
@@ -253,11 +266,21 @@ function report(sum, meta) {
 
 const ocrList = ONLY === 'stt' ? [] : samples('ocr');
 const sttList = ONLY === 'ocr' ? [] : samples('stt');
-console.log('Nhà cung cấp có khóa: ' + (ORDER.filter(id => PROVIDERS[id].ready()).map(id => PROVIDERS[id].label).join(', ') || 'KHÔNG CÓ – điền khóa vào file .env'));
-const rows = [
-  ...(ONLY === 'stt' ? [] : await runKind('ocr', ocrList)),
-  ...(ONLY === 'ocr' ? [] : await runKind('stt', sttList, vocabPrompt(sttList))),
-];
+// --rescore a.json,b.json: chấm lại chữ mô hình đã trả ở các lần chạy trước (không gọi lại mô hình), gộp vào một bảng
+const RESCORE = opt('rescore', '');
+let rows;
+if (RESCORE) {
+  const truth = { ocr: Object.fromEntries(ocrList.map(s => [s.name, s])), stt: Object.fromEntries(sttList.map(s => [s.name, s])) };
+  rows = RESCORE.split(',').flatMap(f => JSON.parse(fs.readFileSync(path.resolve(f.trim()), 'utf8')).rows || []).filter(r => (r.kind === 'ocr' ? truth.ocr : truth.stt)[r.sample]);
+  for (const r of rows) if (!r.error) { const s = (r.kind === 'ocr' ? truth.ocr : truth.stt)[r.sample]; r.score = r.kind === 'ocr' ? scoreOcr(s.truth, r.text) : scoreStt(s.truth, r.text); }
+  console.log(`Chấm lại ${rows.length} kết quả từ ${RESCORE.split(',').length} file`);
+} else {
+  console.log('Nhà cung cấp có khóa: ' + (ORDER.filter(id => PROVIDERS[id].ready()).map(id => PROVIDERS[id].label).join(', ') || 'KHÔNG CÓ – điền khóa vào file .env'));
+  rows = [
+    ...(ONLY === 'stt' ? [] : await runKind('ocr', ocrList)),
+    ...(ONLY === 'ocr' ? [] : await runKind('stt', sttList, vocabPrompt(sttList))),
+  ];
+}
 if (!rows.length) process.exit(1);
 const sum = summarize(rows);
 const at = new Date(), z = n => String(n).padStart(2, '0'), stamp = `${at.getFullYear()}-${z(at.getMonth() + 1)}-${z(at.getDate())}_${z(at.getHours())}-${z(at.getMinutes())}-${z(at.getSeconds())}`;
@@ -267,4 +290,4 @@ fs.writeFileSync(path.join(OUT, stamp + '.json'), JSON.stringify({ meta, summary
 const md = report(sum, meta);
 fs.writeFileSync(path.join(OUT, stamp + '.md'), md);
 console.log('\n' + md);
-console.log(`Đã ghi: eval/results/${stamp}.md và .json`);
+console.log(`Đã ghi: ${path.relative(ROOT, path.join(OUT, stamp))}.md và .json`);

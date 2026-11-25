@@ -158,7 +158,7 @@
     const recon = paid().filter(s => s.recon !== 'done');
     const bk = VM.backup.status();
     const items = [];
-    if (overdue.length) items.push(['danger', 'swap', `${overdue.length} mã vay quá ${st.settings.loanOverdueHours}h chưa gạch sổ`, overdue.slice(0, 2).map(v => `${v.code} (${v.lines.length} thuốc)`).join(', '), 'loans/overdue']);
+    if (overdue.length) items.push(['danger', 'swap', `${overdue.length} mã vay quá ${VM.store.overdueText()} chưa gạch sổ`, overdue.slice(0, 2).map(v => `${v.code} (${v.lines.length} thuốc)`).join(', '), 'loans/overdue']);
     if (noInv.length) items.push(['warn', 'file', `${noInv.length} lô hàng về chưa có hóa đơn`, 'Theo dõi để tránh thừa thuốc trên kệ', 'invoices']);
     if (out.length) items.push(['danger', 'package', `${out.length} mặt hàng đã hết`, out.slice(0, 3).map(p => p.name).join(', '), 'catalog']);
     if (lowStock.length) items.push(['warn', 'package', `${lowStock.length} mặt hàng sắp hết`, lowStock.slice(0, 3).map(p => p.name).join(', '), 'catalog']);
@@ -170,5 +170,5 @@
     $$('#attn [data-go]').forEach(b => b.onclick = () => VM.ui.go(b.dataset.go));
   }
 
-  VM.ui.register({ id: 'dashboard', title: 'Tổng quan', group: 'system', icon: 'grid', render });
+  VM.ui.register({ id: 'dashboard', title: 'Tổng quan', group: 'system', icon: 'grid', perm: 'dashboard', render });
 })(window.VM);

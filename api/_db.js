@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '3'; // 2 (23/11/2026): vai trò admin + bảng phân quyền theo cơ sở (facilities.perms); 3 (25/11/2026): đồng bộ dữ liệu giữa các máy (sync_head, sync_rows)
 
 // Cơ sở mặc định. Chỉ OCP2 đang dùng được; các cơ sở khác bật sau khi có dữ liệu (npm run users -- facility --code … --enable).
 export const FACILITIES = [
@@ -19,10 +19,10 @@ export const FACILITIES = [
 
 const DDL = [
   `CREATE TABLE IF NOT EXISTS facilities (
-    code TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+    code TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, perms TEXT NOT NULL DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, facility TEXT NOT NULL REFERENCES facilities(code), username TEXT NOT NULL,
-    name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('head', 'pharmacist')), title TEXT NOT NULL DEFAULT '', store TEXT NOT NULL DEFAULT 'Y001',
+    name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('admin', 'head', 'pharmacist')), title TEXT NOT NULL DEFAULT '', store TEXT NOT NULL DEFAULT 'Y001',
     pass_hash TEXT NOT NULL, must_change INTEGER NOT NULL DEFAULT 1, active INTEGER NOT NULL DEFAULT 1,
     failed INTEGER NOT NULL DEFAULT 0, locked_until TEXT, pass_changed_at TEXT, last_login_at TEXT,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (facility, username))`,
@@ -50,6 +50,17 @@ const DDL = [
   // Đếm số lần đăng nhập sai theo địa chỉ IP (chống dò mật khẩu)
   `CREATE TABLE IF NOT EXISTS throttle (k TEXT PRIMARY KEY, n INTEGER NOT NULL, reset_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+  // Đồng bộ dữ liệu nghiệp vụ giữa các máy cùng cơ sở (schema 3, 25/11/2026): mỗi đơn bán / dòng vay / hóa đơn / mặt hàng /
+  // dòng nhật ký / khóa cài đặt là 1 dòng. rev tăng dần theo cơ sở (sync_head) → máy khác hỏi "có gì mới sau rev N".
+  // num: tồn kho của mặt hàng (cộng dồn chênh lệch từ các máy, không ghi đè) hoặc giá trị bộ đếm mã (lấy số lớn nhất).
+  // dev: máy tạo bản ghi; grp: mã vay / mã đơn để phát hiện 2 máy cấp trùng mã.
+  `CREATE TABLE IF NOT EXISTS sync_head (facility TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS sync_rows (
+    facility TEXT NOT NULL, coll TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, num INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL, dev TEXT NOT NULL DEFAULT '', grp TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '', PRIMARY KEY (facility, coll, id))`,
+  `CREATE INDEX IF NOT EXISTS sync_rows_rev ON sync_rows (facility, rev)`,
+  `CREATE INDEX IF NOT EXISTS sync_rows_grp ON sync_rows (facility, coll, grp)`,
 ];
 
 export const now = () => new Date().toISOString();
@@ -107,6 +118,7 @@ async function openSqlite() {
     kind: 'sqlite', file,
     all: async (q, p) => call('all', q, p),
     run: async (q, p = []) => { run(q, p); },
+    exec: async q => { s.exec(q); },
     tx: async list => {
       s.exec('BEGIN IMMEDIATE');
       try { for (const [q, p] of list) run(q, p); s.exec('COMMIT'); }
@@ -121,7 +133,31 @@ async function migrate(d) {
     if (r[0] && r[0].v === SCHEMA_VERSION) return;
   } catch { /* bảng chưa có → tạo */ }
   for (const q of DDL) await d.run(q);
+  await upgrade(d);
   const t = now();
   for (const [code, name, enabled] of FACILITIES) await d.run(`INSERT INTO facilities (code, name, enabled, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (code) DO NOTHING`, [code, name, enabled, t]);
   await d.run(`INSERT INTO app_meta (k, v) VALUES ('schema', $1) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, [SCHEMA_VERSION]);
+}
+
+// Nâng CSDL đã có từ schema 1 (CREATE TABLE IF NOT EXISTS không sửa bảng cũ). Chạy lại nhiều lần vẫn an toàn.
+async function upgrade(d) {
+  if (d.kind === 'postgres') {
+    await d.run(`ALTER TABLE facilities ADD COLUMN IF NOT EXISTS perms TEXT NOT NULL DEFAULT ''`);
+    await d.run(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check`);
+    await d.run(`ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'head', 'pharmacist'))`);
+    return;
+  }
+  const cols = await d.all(`PRAGMA table_info(facilities)`);
+  if (!cols.some(c => c.name === 'perms')) await d.run(`ALTER TABLE facilities ADD COLUMN perms TEXT NOT NULL DEFAULT ''`);
+  // SQLite không sửa được CHECK → dựng lại bảng users (giữ nguyên id nên sessions vẫn trỏ đúng)
+  const sql = ((await d.all(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`))[0] || {}).sql || '';
+  if (sql && !sql.includes("'admin'")) {
+    const ddl = DDL.find(q => q.includes('CREATE TABLE IF NOT EXISTS users')).replace('IF NOT EXISTS users', 'users_v2');
+    await d.exec(`PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;
+      ${ddl};
+      INSERT INTO users_v2 (id, facility, username, name, role, title, store, pass_hash, must_change, active, failed, locked_until, pass_changed_at, last_login_at, created_at, updated_at)
+        SELECT id, facility, username, name, role, title, store, pass_hash, must_change, active, failed, locked_until, pass_changed_at, last_login_at, created_at, updated_at FROM users;
+      DROP TABLE users; ALTER TABLE users_v2 RENAME TO users;
+      COMMIT; PRAGMA foreign_keys = ON;`);
+  }
 }

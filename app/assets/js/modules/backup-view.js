@@ -83,7 +83,7 @@
       <div class="actions"><button class="btn sm" data-r="${s.id}">${icon('undo', 's')} Khôi phục</button><button class="btn ghost icon sm" data-d="${s.id}" title="Tải file" aria-label="Tải file">${icon('download', 's')}</button><button class="btn ghost icon sm" data-x="${s.id}" title="Xóa" aria-label="Xóa">${icon('trash', 's')}</button></div></div>`).join('');
     $$('#bSnaps [data-r]').forEach(b => b.onclick = async () => {
       const s = await VM.backup.getSnap(b.dataset.r);
-      const ok = await VM.ui.confirm({ title: 'Khôi phục về ' + VM.fmtDT(s.at) + '?', message: `Dữ liệu hiện tại (${countsTxt(VM.backup.counts(S()))}) sẽ được thay bằng điểm khôi phục (${countsTxt(s.counts)}).<br><br>Trạng thái hiện tại được tự lưu thành một điểm khôi phục mới nên vẫn có thể quay lại.`, ok: 'Khôi phục', danger: true, ic: 'undo' });
+      const ok = await VM.ui.confirm({ title: 'Khôi phục về ' + VM.fmtDT(s.at) + '?', message: `Dữ liệu hiện tại (${countsTxt(VM.backup.counts(S()))}) sẽ được thay bằng điểm khôi phục (${countsTxt(s.counts)}).<br><br>Trạng thái hiện tại được tự lưu thành một điểm khôi phục mới nên vẫn có thể quay lại.<br>Đồng bộ: bản ghi trong điểm khôi phục mà máy chủ chưa có sẽ được gửi lên; bản ghi máy chủ đã có thì giữ bản trên máy chủ.`, ok: 'Khôi phục', danger: true, ic: 'undo' });
       if (!ok) return;
       await VM.backup.restore(JSON.parse(s.data), 'Điểm khôi phục ' + VM.fmtDT(s.at));
       VM.ui.done('Khôi phục dữ liệu thành công');
@@ -103,7 +103,7 @@
         <dl class="kv" style="margin:14px 0"><dt>Thời điểm sao lưu</dt><dd>${info.exportedAt ? VM.fmtDT(info.exportedAt) : '—'}</dd><dt>Người sao lưu</dt><dd>${esc(info.exportedBy || '—')}</dd></dl>
         <div class="table-wrap" style="border:1px solid var(--line);border-radius:12px"><table class="t"><thead><tr><th>Dữ liệu</th><th class="num">Hiện tại</th><th class="num">Trong file</th></tr></thead><tbody>
           ${row('Đơn bán lẻ', cur.sales, c.sales)}${row('Sổ vay (dòng thuốc)', cur.loans, c.loans)}${row('Hóa đơn', cur.invoices, c.invoices)}${row('Mặt hàng', cur.products, c.products)}${row('Nhật ký', cur.audit, c.audit)}</tbody></table></div>
-        <div class="alert info" style="margin-top:14px">${icon('shield', 's')}<span>Dữ liệu hiện tại sẽ được lưu thành điểm khôi phục trước khi thay thế.</span></div>`,
+        <div class="alert info" style="margin-top:14px">${icon('shield', 's')}<span>Dữ liệu hiện tại sẽ được lưu thành điểm khôi phục trước khi thay thế. Sau đó máy này đồng bộ lại với máy chủ: bản ghi trong file mà máy chủ chưa có được gửi lên, bản ghi máy chủ đã có thì giữ bản trên máy chủ.</span></div>`,
       foot: `<button class="btn" data-x>Hủy</button><button class="btn danger solid" data-ok>${icon('undo', 's')} Thay thế bằng dữ liệu trong file</button>`,
       onMount(el, close) {
         el.querySelector('[data-x]').onclick = () => close();
@@ -137,7 +137,7 @@
   const typed = v => VM.normalize(v) === 'xoa';
   async function clearDemo() {
     const s = S(), n = ['sales', 'loans', 'invoices'].reduce((a, k) => a + s[k].filter(x => x.demo).length, 0);
-    const v = await VM.ui.confirm({ title: 'Xóa dữ liệu mẫu?', danger: true, ok: 'Xóa dữ liệu mẫu', message: `Sẽ xóa <b>${n}</b> đơn bán / phiếu vay / hóa đơn mẫu (được tạo khi cài đặt lần đầu). Danh mục hàng mẫu được giữ lại để bạn sửa hoặc thay bằng file Excel.<br><br>Gõ <b>XOA</b> để xác nhận.`, input: { label: 'Gõ XOA', required: true } });
+    const v = await VM.ui.confirm({ title: 'Xóa dữ liệu mẫu?', danger: true, ok: 'Xóa dữ liệu mẫu', message: `Sẽ xóa <b>${n}</b> đơn bán / phiếu vay / hóa đơn mẫu (được tạo khi cài đặt lần đầu). Danh mục hàng mẫu được giữ lại để bạn sửa hoặc thay bằng file Excel. Dữ liệu mẫu đã đồng bộ cũng bị xóa trên các máy khác cùng cơ sở.<br><br>Gõ <b>XOA</b> để xác nhận.`, input: { label: 'Gõ XOA', required: true } });
     if (!v) return;
     if (!typed(v)) return VM.ui.toast('Chưa gõ đúng “XOA” – đã hủy', 'warn');
     await VM.backup.snapshot('Trước khi xóa dữ liệu mẫu');
@@ -148,17 +148,18 @@
     VM.ui.done('Đã xóa dữ liệu mẫu', `${n} bản ghi`);
   }
   async function resetAll() {
-    if (!VM.store.isAdmin()) return VM.ui.toast('Chỉ quản lý mới được đặt lại ứng dụng', 'bad');
-    const v = await VM.ui.confirm({ title: 'Đặt lại toàn bộ ứng dụng?', danger: true, ok: 'Đặt lại', message: 'Toàn bộ đơn bán, sổ vay, sổ hóa đơn, danh mục và cài đặt sẽ trở về trạng thái cài đặt ban đầu (có dữ liệu mẫu). Một điểm khôi phục sẽ được tạo trước.<br><br>Gõ <b>XOA</b> để xác nhận.', input: { label: 'Gõ XOA', required: true } });
+    if (!VM.store.can('settings')) return VM.ui.toast('Cần quyền Cài đặt mới được đặt lại ứng dụng', 'bad');
+    const v = await VM.ui.confirm({ title: 'Đặt lại toàn bộ ứng dụng?', danger: true, ok: 'Đặt lại', message: 'Toàn bộ đơn bán, sổ vay, sổ hóa đơn, danh mục và cài đặt <b>trên máy này</b> sẽ trở về trạng thái cài đặt ban đầu. Một điểm khôi phục sẽ được tạo trước.<br>Dữ liệu đã đồng bộ của cơ sở (các máy khác vẫn đang dùng) không bị xóa: máy này sẽ tải lại từ máy chủ.<br><br>Gõ <b>XOA</b> để xác nhận.', input: { label: 'Gõ XOA', required: true } });
     if (!v) return;
     if (!typed(v)) return VM.ui.toast('Chưa gõ đúng “XOA” – đã hủy', 'warn');
     await VM.backup.snapshot('Trước khi đặt lại');
     VM.store.replace(VM.store.seedState(), 'restore');
     VM.store.log('Đặt lại ứng dụng', 'Hệ thống'); VM.store.save('restore');
+    if (VM.sync) VM.sync.rejoin(); // nối lại với máy chủ: tải dữ liệu chung của cơ sở về, không gửi "xóa hết" cho các máy khác
     VM.ui.done('Đã đặt lại ứng dụng');
   }
 
   VM.backup.onChange(() => { if (VM.ui.current === 'backup') { drawStatus(); drawSnaps(); } });
-  VM.ui.register({ id: 'backup', title: 'Sao lưu & khôi phục', group: 'system', icon: 'shield', render,
+  VM.ui.register({ id: 'backup', title: 'Sao lưu & khôi phục', group: 'system', icon: 'shield', perm: 'backup', render,
     badge: () => { const l = VM.backup.status().level; return l === 'ok' ? null : { n: '!', soft: l === 'warn', title: 'Cần sao lưu' }; } });
 })(window.VM);

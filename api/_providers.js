@@ -28,6 +28,8 @@ async function call(vendor, url, init, ms = 55000) {
   if (!body) throw Object.assign(new Error(`${vendor} trả về dữ liệu không đọc được.`), { status: 502 });
   return body;
 }
+/** Mô hình chạy bằng CPU mất 1–4 phút / hóa đơn (lần đầu còn nạp mô hình) → chờ tới LOCAL_AI_TIMEOUT giây (mặc định 600). */
+export const localTimeout = () => 1000 * Math.max(60, +env('LOCAL_AI_TIMEOUT') || 600);
 const chatText = j => String(((j.choices || [])[0] || {}).message?.content ?? '');
 
 // ---------- OpenAI và các máy chủ kiểu OpenAI (Qwen trên Alibaba Cloud, Ollama / vLLM tự cài) ----------
@@ -41,9 +43,10 @@ function openaiLike({ id, label, vendor, base, key, ocrModels, sttModels, sttSty
       // Prompt đặt trong tin nhắn người dùng (mô hình OCR chuyên dụng của Qwen không nhận vai trò system)
       const body = { model, temperature: 0, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: image, ...(id === 'openai' ? { detail: 'high' } : {}) } }, { type: 'text', text: OCR_PROMPT + '\n\n' + OCR_USER }] }] };
       if (id === 'openai') body.response_format = { type: 'json_object' };
-      if (id === 'local') body.stream = false;
-      const j = await call(vendor, base() + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify(body) }, 120000);
-      return { text: chatText(j), usage: { in: j.usage?.prompt_tokens, out: j.usage?.completion_tokens, raw: j.usage } };
+      // Mô hình trên máy (llama.cpp / Ollama / vLLM): ép trả JSON, tắt "suy nghĩ" của mô hình có chế độ think (Qwen3.5), chờ lâu vì chạy CPU
+      if (id === 'local') Object.assign(body, { stream: false, max_tokens: 3000, response_format: { type: 'json_object' }, chat_template_kwargs: { enable_thinking: false } });
+      const j = await call(vendor, base() + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify(body) }, id === 'local' ? localTimeout() : 120000);
+      return { text: chatText(j).replace(/<think>[\s\S]*?<\/think>/g, ''), usage: { in: j.usage?.prompt_tokens, out: j.usage?.completion_tokens, raw: j.usage } };
     },
     async stt({ file, prompt, model }) {
       if (sttStyle === 'qwen') {
@@ -110,10 +113,11 @@ export const PROVIDERS = {
   gemini,
   qwen: openaiLike({ id: 'qwen', label: 'Qwen (Alibaba Cloud)', vendor: 'Qwen', base: () => (env('QWEN_BASE_URL') || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1').replace(/\/+$/, ''), key: () => env('QWEN_API_KEY'),
     ocrModels: () => list('QWEN_OCR_MODEL', 'qwen3-vl-plus'), sttModels: () => list('QWEN_STT_MODEL', 'qwen3-asr-flash'), sttStyle: 'qwen' }),
-  // Qwen tự cài như thiết kế ban đầu (Ollama / vLLM / whisper.cpp kiểu OpenAI). Chỉ dùng được khi máy chủ gọi tới được
-  // địa chỉ này: chạy npm run dev / npm run eval trong mạng bệnh viện. Trên Vercel thường KHÔNG tới được máy nội bộ.
-  local: openaiLike({ id: 'local', label: 'Qwen tự cài (Ollama / vLLM)', vendor: 'Máy chủ tự cài', base: () => env('LOCAL_AI_URL').replace(/\/+$/, ''), key: () => env('LOCAL_AI_KEY'),
-    ocrModels: () => env('LOCAL_AI_URL') ? list('LOCAL_OCR_MODEL', 'qwen2.5vl:7b') : [], sttModels: () => env('LOCAL_AI_URL') ? list('LOCAL_STT_MODEL', '') : [] }),
+  // Mô hình cài trên máy: npm run ai (llama.cpp, tools/ai-local.mjs) hoặc Ollama / vLLM kiểu OpenAI. Tên mô hình = bí danh -a của llama-server
+  // (qwen3-vl-4b…). Chỉ dùng được khi máy chủ app gọi tới được địa chỉ này: npm run dev / chay.bat trên máy bàn hoặc trong mạng bệnh viện.
+  // Trên Vercel KHÔNG tới được máy nội bộ.
+  local: openaiLike({ id: 'local', label: 'Mô hình trên máy (llama.cpp / Ollama)', vendor: 'Máy chủ AI trên máy', base: () => env('LOCAL_AI_URL').replace(/\/+$/, ''), key: () => env('LOCAL_AI_KEY'),
+    ocrModels: () => env('LOCAL_AI_URL') ? list('LOCAL_OCR_MODEL', 'qwen3-vl-4b') : [], sttModels: () => env('LOCAL_AI_URL') ? list('LOCAL_STT_MODEL', '') : [] }),
 };
 export const ORDER = ['openai', 'gemini', 'qwen', 'local'];
 

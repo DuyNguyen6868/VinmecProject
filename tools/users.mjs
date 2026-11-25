@@ -9,21 +9,25 @@ loadEnv();
 const imp = f => import(pathToFileURL(path.join(ROOT, 'api', f)).href);
 const { db, now, newId } = await imp('_db.js');
 const { hashPassword, tempPassword, normCode, normUser } = await imp('_auth.js');
+const { ROLES, ROLE_IDS, permTable, FEATURES } = await imp('_perms.js');
+const roleName = r => (ROLES[r] || ROLES.pharmacist).label;
 
 const HELP = `
 Quản lý tài khoản V-Pharma Hub
   npm run users -- list [--facility OCP2]
-  npm run users -- add --facility OCP2 --user DS01 --name "DS. Nguyễn Văn A" [--role pharmacist|head] [--title "Dược sĩ nhà thuốc"] [--store Y001]
+  npm run users -- add --facility OCP2 --user DS01 --name "DS. Nguyễn Văn A" [--role pharmacist|head|admin] [--title "Dược sĩ nhà thuốc"] [--store Y001]
   npm run users -- reset   --facility OCP2 --user DS01     cấp mật khẩu tạm mới, mở khóa, đăng xuất mọi máy
   npm run users -- disable --facility OCP2 --user DS01     khóa tài khoản (nghỉ việc / chuyển cơ sở), đăng xuất mọi máy
   npm run users -- enable  --facility OCP2 --user DS01
-  npm run users -- role    --facility OCP2 --user DS01 --role head|pharmacist
+  npm run users -- role    --facility OCP2 --user DS01 --role admin|head|pharmacist
+  npm run users -- perms   --facility OCP2                 xem bảng phân quyền (sửa trong app: Khác → Quản trị)
   npm run users -- facilities
   npm run users -- facility --code TIMESCITY --enable|--disable [--name "Vinmec Times City"]   (mã mới thì tạo cơ sở mới)
 Trên CSDL thật (Postgres) các lệnh reset / disable / enable / role / facility phải thêm --yes.
 Mật khẩu do chính người dùng đổi trong app được lưu vĩnh viễn; chỉ lệnh reset mới thay được nó.
-Vai trò: head = Trưởng khoa (thêm / sửa thuốc trong danh mục chung, quyền quản lý); pharmacist = Dược sĩ.
-Cơ sở dữ liệu: ${process.env.DATABASE_URL || process.env.POSTGRES_URL ? 'Postgres (DATABASE_URL trong .env)' : 'SQLite data/vinmec.db (chưa đặt DATABASE_URL)'}
+Vai trò: admin = Quản trị (mọi quyền, tạo tài khoản + phân quyền từng chức năng trong app); head = Trưởng khoa; pharmacist = Dược sĩ.
+Quyền của Trưởng khoa / Dược sĩ theo bảng phân quyền của từng cơ sở (mặc định: Trưởng khoa gần như đủ quyền, Dược sĩ chỉ nghiệp vụ).
+Cơ sở dữ liệu: ${process.env.DATABASE_URL || process.env.POSTGRES_URL ? 'Postgres (DATABASE_URL trong .env)' : 'SQLite ' + (process.env.SQLITE_FILE || 'data/vinmec.db') + ' (chưa đặt DATABASE_URL)'}
 `;
 
 const argv = process.argv.slice(2), cmd = argv[0];
@@ -58,7 +62,7 @@ async function main() {
       const f = normCode(opt('facility'));
       const rows = await d.all(`SELECT facility, username, name, role, title, store, active, must_change, locked_until, last_login_at FROM users ${f ? 'WHERE facility = $1' : ''} ORDER BY facility, role, username`, f ? [f] : []);
       if (!rows.length) { console.log('Chưa có tài khoản nào. Tạo Trưởng khoa trước:\n  npm run users -- add --facility OCP2 --user TK01 --name "DS. …" --role head'); return; }
-      console.table(rows.map(r => ({ 'Cơ sở': r.facility, 'Đăng nhập': r.username, 'Họ tên': r.name, 'Vai trò': r.role === 'head' ? 'Trưởng khoa' : 'Dược sĩ', 'Kho': r.store,
+      console.table(rows.map(r => ({ 'Cơ sở': r.facility, 'Đăng nhập': r.username, 'Họ tên': r.name, 'Vai trò': roleName(r.role), 'Kho': r.store,
         'Trạng thái': !+r.active ? 'ĐÃ KHÓA' : r.locked_until && r.locked_until > t ? 'tạm khóa (sai MK)' : +r.must_change ? 'chưa đổi MK tạm' : 'đang dùng', 'Lần cuối': r.last_login_at ? new Date(r.last_login_at).toLocaleString('vi-VN') : '—' })));
       return;
     }
@@ -66,14 +70,14 @@ async function main() {
       const f = normCode(opt('facility')), u = normUser(opt('user')), name = opt('name').trim(), role = opt('role') || 'pharmacist';
       if (!f || !u || !name) die('Cần --facility, --user và --name');
       if (!/^[a-z0-9._-]{2,64}$/.test(u)) die('Tên đăng nhập chỉ gồm chữ không dấu, số, dấu . _ - (VD mã nhân viên DS01)');
-      if (!['head', 'pharmacist'].includes(role)) die('--role phải là head hoặc pharmacist');
+      if (!ROLE_IDS.includes(role)) die('--role phải là admin, head hoặc pharmacist');
       const fac = (await d.all(`SELECT code FROM facilities WHERE code = $1`, [f]))[0];
       if (!fac) die(`Không có cơ sở ${f}. Xem: npm run users -- facilities`);
       if ((await d.all(`SELECT id FROM users WHERE facility = $1 AND username = $2`, [f, u]))[0]) die(`Đã có tài khoản ${u} ở ${f}. Dùng reset để cấp lại mật khẩu.`);
       const pw = tempPassword();
       await d.run(`INSERT INTO users (id, facility, username, name, role, title, store, pass_hash, must_change, active, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, 1, $9, $9)`,
-        [newId('u_'), f, u, name, role, opt('title') || (role === 'head' ? 'Trưởng khoa Dược' : 'Dược sĩ'), (opt('store') || 'Y001').toUpperCase(), await hashPassword(pw), t]);
-      console.log(`✓ Đã tạo tài khoản ${role === 'head' ? 'Trưởng khoa' : 'Dược sĩ'} ${name}`);
+        [newId('u_'), f, u, name, role, opt('title') || ROLES[role].title, (opt('store') || 'Y001').toUpperCase(), await hashPassword(pw), t]);
+      console.log(`✓ Đã tạo tài khoản ${roleName(role)} ${name}`);
       showPw({ facility: f, username: u }, pw);
       return;
     }
@@ -94,10 +98,19 @@ async function main() {
     }
     case 'role': {
       const u = await findUser(d), role = opt('role');
-      if (!['head', 'pharmacist'].includes(role)) die('--role phải là head hoặc pharmacist');
+      if (!ROLE_IDS.includes(role)) die('--role phải là admin, head hoặc pharmacist');
       await d.run(`UPDATE users SET role = $1, updated_at = $2 WHERE id = $3`, [role, t, u.id]);
       await d.run(`DELETE FROM sessions WHERE user_id = $1`, [u.id]); // quyền mới áp dụng từ lần đăng nhập sau
-      console.log(`✓ ${u.name} → ${role === 'head' ? 'Trưởng khoa' : 'Dược sĩ'} (cần đăng nhập lại)`);
+      console.log(`✓ ${u.name} → ${roleName(role)} (cần đăng nhập lại)`);
+      return;
+    }
+    case 'perms': {
+      const c = normCode(opt('facility')) || 'OCP2';
+      const row = (await d.all(`SELECT perms FROM facilities WHERE code = $1`, [c]))[0];
+      if (!row) die(`Không có cơ sở ${c}`);
+      const p = permTable(row.perms);
+      console.log(`Phân quyền ở ${c}${row.perms ? '' : ' (mặc định)'} – Quản trị luôn có mọi quyền:`);
+      console.table(FEATURES.map(([id, label]) => ({ 'Chức năng': label, 'Trưởng khoa': p.head.includes(id) ? '✓' : '', 'Dược sĩ': p.pharmacist.includes(id) ? '✓' : '' })));
       return;
     }
     case 'facilities': {

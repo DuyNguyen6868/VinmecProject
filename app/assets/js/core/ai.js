@@ -22,7 +22,7 @@
   const API = { stt: 'api/stt', ocr: 'api/ocr', health: 'api/health' };
   const errOf = async res => { try { return (await res.json()).error || ''; } catch { return ''; } };
   const appHint = () => VM.isHosted() ? '' : ' (AI của app chỉ chạy trên bản Vercel hoặc khi mở bằng npm run dev; serve.py không có máy chủ AI)';
-  const PROVIDERS = { auto: 'Tự động (theo máy chủ)', openai: 'OpenAI', gemini: 'Google Gemini', qwen: 'Qwen (Alibaba Cloud)', local: 'Qwen tự cài (Ollama / vLLM)' };
+  const PROVIDERS = { auto: 'Tự động (theo máy chủ)', openai: 'OpenAI', gemini: 'Google Gemini', qwen: 'Qwen (Alibaba Cloud)', local: 'Mô hình trên máy (llama.cpp / Ollama)' };
   // Nhà cung cấp + mô hình vừa dùng cho lần OCR / giọng nói gần nhất → ghi độ chính xác thực tế theo từng nhà cung cấp
   const last = { ocr: '', voice: '' };
   const tagOf = j => j && j.provider ? `${j.provider}/${j.model || ''}` : '';
@@ -143,6 +143,7 @@ Chỉ trả về MỘT đối tượng JSON hợp lệ, không giải thích, th
 Quy tắc:
 - Chép đúng ký tự nhìn thấy trên ảnh. KHÔNG đoán, KHÔNG bịa. Ô không đọc được thì để "" (chữ) hoặc null (số).
 - supplier là ĐƠN VỊ BÁN HÀNG (không phải người mua). invoiceNo là "Số" hóa đơn, giữ nguyên số 0 ở đầu.
+- invoiceSymbol là "Ký hiệu" hóa đơn, dạng 1C26TAA (chữ số 1, KHÔNG phải chữ I); KHÔNG lấy tên mẫu như "HÓA ĐƠN GTGT". supplierTaxCode chỉ gồm chữ số (bỏ chữ "MST").
 - Số tiền / số lượng là số thuần (bỏ dấu chấm, dấu phẩy phân cách hàng nghìn). taxRate là phần trăm: 0, 5, 8 hoặc 10.
 - "amount" của dòng là THÀNH TIỀN CHƯA THUẾ (= số lượng × đơn giá − chiết khấu). Hóa đơn có thêm cột "Tiền thuế" / "Cộng" / "Thành tiền sau thuế" thì KHÔNG lấy các cột đó cho "amount".
 - Ngày ở Việt Nam viết NGÀY trước THÁNG: 06/08/29 hoặc 06-08-2029 là ngày 6 tháng 8 năm 2029 → "2029-08-06". Năm 2 chữ số → 20yy.
@@ -177,7 +178,7 @@ Quy tắc:
   async function ocrApp(file) {
     let image = await imageToDataUrl(file, 2000, 0.85);
     if (image.length > 3800000) image = await imageToDataUrl(file, 1600, 0.75); // Vercel nhận tối đa 4,5 MB
-    const res = await fetchT(API.ocr, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image, provider: cfg().ocrProvider || 'auto' }) }, 130000);
+    const res = await fetchT(API.ocr, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image, provider: cfg().ocrProvider || 'auto' }) }, ocrIsLocal() ? 640000 : 130000); // mô hình trên máy chạy CPU: 1–4 phút / HĐ
     if (res.status === 401 && VM.auth) VM.auth.expired();
     if (!res.ok) throw new Error((await errOf(res)) || `Máy chủ OCR trả lỗi ${res.status}${appHint()}`);
     const j = await res.json();
@@ -193,10 +194,20 @@ Quy tắc:
   }
   const rate = v => { const n = VM.parseNum(String(v ?? '').replace('%', '')); return [0, 5, 8, 10].includes(n) ? n : 0; };
   const nOrNull = v => (v === null || v === undefined || v === '') ? null : VM.parseNum(v);
+  // Dọn lỗi hay gặp của mô hình nhỏ (giữ khớp với tidyOcr trong api/_prompt.js)
+  function tidyTax(v) {
+    const t = String(v ?? '').replace(/[^0-9-]/g, '').replace(/^-+|-+$/g, '');
+    return /^\d{13}$/.test(t) ? t.slice(0, 10) + '-' + t.slice(10) : t;
+  }
+  function tidySymbol(v) {
+    let s = String(v ?? '').toUpperCase().replace(/\s+/g, '');
+    if (/^[IL|][CK]\d{2}[A-Z]{3}$/.test(s)) s = '1' + s.slice(1); // IC26TAA → 1C26TAA
+    return s && !/^[A-Z0-9/-]{1,12}$/.test(s) ? '' : s;              // "HÓA ĐƠN GTGT" → để trống
+  }
   function clean(o) {
     const str = v => String(v ?? '').trim();
     return {
-      supplier: str(o.supplier), sellerTax: str(o.supplierTaxCode).replace(/\s+/g, ''), invoiceSymbol: str(o.invoiceSymbol).toUpperCase(), invoiceNo: str(o.invoiceNo), invoiceDate: VM.parseDate(o.invoiceDate) || '', refNo: str(o.lookupCode), poNo: str(o.poNo),
+      supplier: str(o.supplier), sellerTax: tidyTax(o.supplierTaxCode), invoiceSymbol: tidySymbol(o.invoiceSymbol), invoiceNo: str(o.invoiceNo), invoiceDate: VM.parseDate(o.invoiceDate) || '', refNo: str(o.lookupCode), poNo: str(o.poNo),
       lines: (Array.isArray(o.lines) ? o.lines : []).filter(l => l && (l.name || l.code)).map(l => ({
         id: VM.uid('ln_'), code: str(l.code), name: str(l.name), country: '', lot: str(l.lot), expiry: VM.parseDate(l.expiry) || '', unit: str(l.unit),
         qty: nOrNull(l.qty) || 0, price: nOrNull(l.price) || 0, discount: nOrNull(l.discount) || 0, taxRate: rate(l.taxRate),
@@ -294,9 +305,14 @@ Quy tắc:
   async function health() {
     const res = await fetchT(API.health, { cache: 'no-store' }, 8000);
     if (!res.ok) throw new Error(`Không thấy máy chủ AI của app (lỗi ${res.status})${appHint()}`);
-    return res.json();
+    return (last.health = await res.json());
+  }
+  /** OCR đang dùng mô hình chạy trên máy (chậm, chỉ đọc 1 ảnh một lúc)? Dựa vào cài đặt + lần hỏi /api/health gần nhất. */
+  function ocrIsLocal() {
+    const c = cfg(); if (c.ocr !== 'app') return false;
+    return c.ocrProvider === 'local' || ((c.ocrProvider || 'auto') === 'auto' && !!last.health && !!last.health.defaults && last.health.defaults.ocr === 'local');
   }
   const usesApp = () => cfg().stt === 'app' || cfg().ocr === 'app';
 
-  VM.ai = { MODES, OCR_MODES, PROVIDERS, health, usesApp, listen, ocrInvoice, parseXmlInvoice, parseInvoiceCode, track, pct, ping, sttSupported: () => !!SR || !!(navigator.mediaDevices && window.MediaRecorder) };
+  VM.ai = { MODES, OCR_MODES, PROVIDERS, health, ocrIsLocal, usesApp, listen, ocrInvoice, parseXmlInvoice, parseInvoiceCode, track, pct, ping, sttSupported: () => !!SR || !!(navigator.mediaDevices && window.MediaRecorder) };
 })(window.VM);

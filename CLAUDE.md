@@ -10,7 +10,7 @@ Không cần build, không cần `npm install`. Cần **Node.js ≥ 22.13** (má
 npm run users -- add --facility OCP2 --user TK01 --name "Tên Trưởng khoa" --role head
 ```
 
-Dược sĩ: bỏ `--role head`. Xem mọi lệnh (đặt lại mật khẩu, khóa tài khoản, bật cơ sở mới…): `npm run users -- help`. Đăng nhập: mã cơ sở `OCP2` → tên đăng nhập (VD `tk01`, không phân biệt hoa thường) → mật khẩu.
+Dược sĩ: bỏ `--role head`; Quản trị: `--role admin` (sau đó tạo / khóa tài khoản, phân quyền ngay trong app: Khác → Quản trị). Xem mọi lệnh (đặt lại mật khẩu, khóa tài khoản, bật cơ sở mới…): `npm run users -- help`. Đăng nhập: mã cơ sở `OCP2` → tên đăng nhập (VD `tk01`, không phân biệt hoa thường) → mật khẩu.
 
 **Cách 1 – không cần terminal:** nhấp đúp file **`chay.bat`** ở thư mục gốc repo. Cửa sổ đen hiện lên và trình duyệt tự mở app. Đóng cửa sổ đó là dừng app.
 
@@ -72,7 +72,15 @@ for f in app/assets/js/core/*.js app/assets/js/modules/*.js app/assets/js/app.js
 
 ## ▶ AI (OCR hóa đơn + giọng nói): điền khóa, thử, đánh giá
 
-App gọi AI qua máy chủ `api/` (không bao giờ gọi thẳng từ trình duyệt), hỗ trợ **OpenAI, Google Gemini, Qwen (Alibaba Cloud)** và **Qwen tự cài** (Ollama / vLLM). Cần Node.js ≥ 20. Không có bước build.
+App gọi AI qua máy chủ `api/` (không bao giờ gọi thẳng từ trình duyệt), hỗ trợ **OpenAI, Google Gemini, Qwen (Alibaba Cloud)** và **mô hình chạy trên máy** (llama.cpp do `npm run ai` dựng sẵn, hoặc Ollama / vLLM). Cần Node.js ≥ 20. Không có bước build.
+
+**Không có khóa AI ngoài → đọc hóa đơn bằng mô hình trên máy** (từ 23/11/2026, `.env` của máy này đã đặt `AI_OCR_PROVIDER=local`, `LOCAL_AI_URL=http://127.0.0.1:8081/v1`, `LOCAL_OCR_MODEL=qwen3-vl-4b`; mô hình đã có sẵn ở thư mục AI-cuc-bo cạnh repo). Nhấp đúp **`chay-ai.bat`** (máy mới: lần đầu tự tải llama.cpp + mô hình ≈ 3,5 GB vào `../AI-cuc-bo`; máy RAM < 8 GB tự lấy bản 2B), để cửa sổ đó mở, rồi chạy app bằng `chay.bat` như thường. Hoặc:
+
+```
+npm run ai
+```
+
+`npm run ai -- list` (mô hình có sẵn / đã tải), `npm run ai -- setup qwen3-vl-2b`, `npm run ai -- --model qwen3-vl-2b`, `npm run ai -- --lan` (cả khoa dùng chung 1 máy). Kết quả đo và cách dùng trên máy khác: [docs/AI-cuc-bo.md](docs/AI-cuc-bo.md). Đo mô hình trên máy không cần chạy máy chủ: `npm run eval -- --only ocr --cli qwen3-vl-4b --match "^k"`; chấm lại kết quả đã lưu: `--rescore <file.json>`. Đo 23/11/2026: Qwen3-VL 4B đúng 89% số ô nhưng chỉ ~1/2 HĐ đúng đủ 4 trường quyết toán, ~3 phút / HĐ trên CPU → dược sĩ vẫn phải soát.
 
 1. Mở file `.env` ở thư mục repo (đã tạo sẵn, khóa để trống; mẫu đầy đủ ở `.env.example`) bằng Notepad, điền khóa nào có. Để trống khóa nào thì bỏ qua nhà cung cấp đó. `.env` đã bị `.gitignore` và `.vercelignore` chặn.
 2. Chạy app + AI trên máy (http://127.0.0.1:8095, dữ liệu riêng với `serve.py`). Đứng ở thư mục repo:
@@ -141,8 +149,8 @@ Lệnh deploy in ra địa chỉ `https://….vercel.app`: mở trên điện th
 - Sửa code: chạy lại `npm run deploy`. Đổi khóa / mô hình trong `.env`: `npm run env:push` rồi `npm run deploy` (biến mới chỉ áp dụng cho bản deploy sau).
 - Kiểm tra máy chủ AI: mở `https://<địa chỉ>/api/health` → `"ready": true`, trong `providers` nhà cung cấp nào có `"ready": true` là đã có khóa. Trong app: Khác → Cài đặt → thẻ AI hiện "Sẵn sàng · …".
 - Bản Vercel không gọi được Qwen tự cài trong mạng nội bộ (`LOCAL_AI_URL`); chỉ `npm run dev` / `npm run eval` dùng được.
-- Dữ liệu vẫn nằm trong localStorage **của từng điện thoại** (chưa đồng bộ giữa các máy – việc của Phase 3). Muốn mang dữ liệu từ máy bàn sang: tải file sao lưu ở máy bàn → mở trên điện thoại → Sao lưu & khôi phục → khôi phục từ file.
-- Địa chỉ Vercel là **công khai** nhưng phải đăng nhập (mã cơ sở + tài khoản dược sĩ) mới vào được app và gọi được AI. Dữ liệu bán / vay / hóa đơn vẫn nằm trên từng máy (localStorage), chưa mã hóa: máy dùng chung phải kết thúc ca khi rời quầy. Đặt giới hạn chi tiêu cho từng khóa (OpenAI → Limits; Google AI Studio / Alibaba Model Studio → hạn mức dự án). Khóa Gemini **gói miễn phí** cho phép Google dùng dữ liệu để cải tiến sản phẩm: không dùng gói này cho hóa đơn thật.
+- Từ 25/11/2026 dữ liệu nghiệp vụ (đơn bán, sổ vay, hóa đơn, tồn kho, nhật ký, cài đặt chung) **tự đồng bộ giữa mọi máy cùng cơ sở** qua `api/sync` (bảng `sync_rows` trên Neon), mỗi 15 giây khi app đang mở. Không cần mang file sao lưu từ máy bàn sang điện thoại nữa: đăng nhập là có dữ liệu. Mỗi máy vẫn giữ bản trên localStorage để dùng khi mất mạng. Mỗi tab đang mở gọi máy chủ 15 giây / lần → Neon không "ngủ" trong giờ làm việc (tính vào giờ chạy của gói Neon).
+- Địa chỉ Vercel là **công khai** nhưng phải đăng nhập (mã cơ sở + tài khoản dược sĩ) mới vào được app và gọi được AI. Dữ liệu bán / vay / hóa đơn có bản sao trên từng máy (localStorage), chưa mã hóa: máy dùng chung phải kết thúc ca khi rời quầy. Đặt giới hạn chi tiêu cho từng khóa (OpenAI → Limits; Google AI Studio / Alibaba Model Studio → hạn mức dự án). Khóa Gemini **gói miễn phí** cho phép Google dùng dữ liệu để cải tiến sản phẩm: không dùng gói này cho hóa đơn thật.
 
 ---
 
@@ -158,7 +166,7 @@ Web app nội bộ cho **Nhà thuốc – Khoa Dược Vinmec**, thay sổ giấ
 
 Kèm theo: Tổng quan, Lịch sử bán (đối soát OH/SAP), Danh mục hàng, Sao lưu & khôi phục, Cài đặt.
 
-Đây là **Phase 1 (MVP)**: dữ liệu nghiệp vụ vẫn nằm trên trình duyệt, chưa đồng bộ giữa các máy. Từ 20/11/2026 có máy chủ nhỏ cho **đăng nhập** (mã cơ sở → tài khoản dược sĩ, mở rộng cho nhiều bệnh viện: OCP2 đang dùng, Times City / Central Park đã có mã nhưng chưa mở) và **danh mục thuốc chung** toàn hệ thống (chỉ Trưởng khoa thêm / sửa).
+Đây là **Phase 1 (MVP)**: dữ liệu nghiệp vụ nằm trên trình duyệt (localStorage) và từ 25/11/2026 **tự đồng bộ giữa các máy cùng cơ sở** qua máy chủ (`api/sync`, xem §4 "Đồng bộ giữa các máy"). Từ 20/11/2026 có máy chủ nhỏ cho **đăng nhập** (mã cơ sở → tài khoản dược sĩ, mở rộng cho nhiều bệnh viện: OCP2 đang dùng, Times City / Central Park đã có mã nhưng chưa mở) và **danh mục thuốc chung** toàn hệ thống (chỉ Trưởng khoa thêm / sửa). Từ 23/11/2026 có vai trò **Quản trị** và **phân quyền theo từng chức năng** (Khác → Quản trị).
 
 ## 2. Chạy & kiểm tra
 
@@ -186,7 +194,7 @@ Kèm theo: Tổng quan, Lịch sử bán (đối soát OH/SAP), Danh mục hàng
 ## 3. Kiến trúc & quy ước code
 
 - **HTML/CSS/JS thuần, không build, không thư viện ngoài.** Script thường (không phải ES module), dùng chung namespace `window.VM`. Lý do: phải chạy được qua `file://` và khi mất mạng.
-- **Thứ tự nạp** trong `index.html` là bắt buộc: `core/util` → `store` → `xlsx` → `backup` → `auth` → `drugs` → `ai` → `ui` → `tour` → `modules/*` → `app.js`.
+- **Thứ tự nạp** trong `index.html` là bắt buộc: `core/util` → `store` → `xlsx` → `backup` → `auth` → `drugs` → `sync` → `ai` → `ui` → `tour` → `modules/*` (… `settings`, `admin`) → `app.js`.
   - Module mới phải thêm `<script>` vào trước `app.js`.
   - Thứ tự các thẻ `<script>` cũng chính là thứ tự xuất hiện trên menu.
 - Mỗi file bọc trong `(function (VM) { 'use strict'; ... })(window.VM);`.
@@ -198,14 +206,17 @@ Kèm theo: Tổng quan, Lịch sử bán (đối soát OH/SAP), Danh mục hàng
 | `core/xlsx.js`                                               | `VM.xlsx.exportXlsx(sheets, filename)`, `readTable(file)`                                                                                                                                                                                                                    | Tự ghi/đọc .xlsx (zip không nén) và CSV, không cần thư viện                                                                                                                                                                                                                                                                                                                                               |
 | `core/backup.js`                                             | `VM.backup`                                                                                                                                                                                                                                                                    | Snapshot IndexedDB, file JSON có checksum FNV-1a, ghi thư mục bằng File System Access API                                                                                                                                                                                                                                                                                                                       |
 | `core/auth.js` | `VM.auth = { me, facility, login, changePassword, logout, api, expired, toLocal, lastFacility, rememberFacility, onExpired, passwordProblem }` | Gọi `api/auth`. Mã phiên nằm trong cookie HttpOnly (JS không đọc được); `vmhub.session` chỉ để vẽ giao diện. `api()` gặp 401 → `expired()` → `app.js` đưa về màn đăng nhập. Trang tĩnh / `file://` → `noServer` |
-| `core/drugs.js` | `VM.drugs = { sync, save, bulk, apply, payload, localOnly, isHead, start, MASTER, lastAt }` | Danh mục thuốc chung (`api/drugs`). Đồng bộ khi vào ca, mỗi 5 phút, khi quay lại tab, khi có mạng. Mặt hàng trên máy nối với thuốc trên máy chủ qua `drugId` (lần đầu khớp theo mã hàng) + `drugVersion`. Chỉ ghi đè trường `MASTER`; tồn / lô / HSD / tồn tối thiểu giữ riêng |
+| `core/drugs.js` | `VM.drugs = { sync, save, bulk, apply, payload, localOnly, isHead, start, MASTER, lastAt }` | Danh mục thuốc chung (`api/drugs`). Đồng bộ khi vào ca, mỗi 5 phút, khi quay lại tab, khi có mạng. Mặt hàng trên máy nối với thuốc trên máy chủ qua `drugId` (lần đầu khớp theo mã hàng) + `drugVersion`. Chỉ ghi đè trường `MASTER`; tồn / lô / HSD / tồn tối thiểu là của từng cơ sở (đồng bộ qua `core/sync.js`). Mặt hàng mới tạo từ danh mục chung có id cố định `pd_<mã thuốc>` (từ 25/11/2026) để các máy không tạo 2 mặt hàng khác id |
+| `core/sync.js` | `VM.sync = { start, run, soon, flush, rejoin, status, onChange, device }` | Đồng bộ dữ liệu nghiệp vụ giữa các máy cùng cơ sở (`api/sync`), xem §4 "Đồng bộ giữa các máy". `start()` gọi trong `enter()` của `app.js`; `flush()` trước khi kết thúc ca; `rejoin()` sau khi khôi phục / đặt lại ứng dụng |
 | `core/ai.js`                                                 | `VM.ai = { MODES, OCR_MODES, PROVIDERS, health, usesApp, listen, ocrInvoice, parseXmlInvoice, parseInvoiceCode, track, pct, ping, sttSupported }`                                                                                                                              | Giọng nói và OCR gọi máy chủ nội bộ (hàm `guard` chặn địa chỉ ngoài), hoặc **AI của app** (`api/stt`, `api/ocr` trên Vercel / `npm run dev` → OpenAI / Gemini / Qwen). Đọc XML hóa đơn điện tử và mã QR / chuỗi tra cứu HĐĐT (`parseInvoiceCode`). Đo độ chính xác thực tế vào `state.aiStats`                                                            |
 | `core/ui.js`                                                 | `VM.ui`                                                                                                                                                                                                                                                                        | Shell gồm thanh biểu tượng (rail) và rèm (curtain), hash router `#/<id>/<arg>`, modal, confirm, toast, `done` (thông báo hoàn thành), print, `register`, `suggest` (danh sách gợi ý thả nổi), `catBar` (tab nhóm hàng, dùng chung cho Bán hàng và Danh mục), `unitPick` / `bindUnitPick` (ô chọn ĐVT). Nút `#detailBtn` (Hiển thị tất cả / Thu gọn) và `#tourBtn` (?) trên thanh tiêu đề; `fitTop` thu gọn thanh tiêu đề khi tiêu đề bị che                       |
 | `core/tour.js`                                               | `VM.tour = { start, auto, has, reset, clearSession, prefs, active }`                                                                                                                                                                                                           | Hướng dẫn ban đầu dạng spotlight. Tự chạy lần đầu mở mỗi màn có `tour`; lần đầu tiên kèm các bước chung của khung (rail, rèm, sao lưu, kết thúc ca, nút ?)                                                                                                                                                                                                                           |
 | `modules/*.js`                                               | `VM.pos`, `VM.loans`, `VM.invoices`, `VM.catalog`                                                                                                                                                                                                                        | Mỗi màn là một module. `loan-stats.js` (id `loanstats`, nhóm `loans`) là màn Thống kê vay thuốc, nạp ngay sau `loans.js`                                                                                                                                                                                                                                                                         |
 | `api/*.js` (gốc repo, **không** nằm trong `app/`) | Vercel Functions (ES module, `export function GET/POST(Request)`): `ocr.js`, `stt.js`, `health.js`, dùng chung `_lib.js`, `_prompt.js` (prompt OCR), `_providers.js` (OpenAI / Gemini / Qwen / tự cài); file bắt đầu bằng `_` không thành đường dẫn | Máy chủ AI của bản Vercel và `npm run dev`. `package.json` có `"type":"module"` cho thư mục này                                                                                                                                                                                                                                                                                                      |
 | `tools/*.mjs`, `tools/prices.json`                         | `npm run dev`, `eval`, `eval:samples`, `env:push`                                                                                                                                                                                                                        | `dev.mjs` chạy app + `api/` ở cổng 8095 với khóa trong `.env`; `eval.mjs` chấm điểm các nhà cung cấp; `make-samples.mjs` sinh hóa đơn / câu nói mẫu hư cấu; `env-push.mjs` đẩy biến `.env` lên Vercel; `prices.json` giá tham khảo để tính chi phí                                                                                                                     |
-| `api/auth.js`, `api/drugs.js`, `api/_auth.js`, `api/_db.js`, `tools/users.mjs` | – | Đăng nhập và danh mục thuốc chung (xem §4 "Đăng nhập"). `_db.js`: Postgres (Neon, khi có `DATABASE_URL`) hoặc SQLite `data/vinmec.db` (`node:sqlite`), cùng một bộ SQL tham số `$1…`. `users.mjs`: tạo / đặt lại / khóa tài khoản, bật cơ sở |
+| `api/auth.js`, `api/drugs.js`, `api/admin.js`, `api/_auth.js`, `api/_perms.js`, `api/_db.js`, `tools/users.mjs` | – | Đăng nhập, phân quyền và danh mục thuốc chung (xem §7). `_db.js`: Postgres (Neon, khi có `DATABASE_URL`) hoặc SQLite `data/vinmec.db` (`node:sqlite`), cùng một bộ SQL tham số `$1…`; **schema 2** (23/11/2026) thêm `facilities.perms` + vai trò `admin`, tự nâng CSDL cũ (`upgrade()`, SQLite dựng lại bảng `users`); **schema 3** (25/11/2026) thêm `sync_head` + `sync_rows` cho `api/sync.js` (đồng bộ dữ liệu nghiệp vụ, xem §4). `_perms.js`: danh sách chức năng `FEATURES`, quyền mặc định, `permsOf(role, facilityPerms)`. `admin.js`: tài khoản + bảng phân quyền của cơ sở mình. `users.mjs`: tạo / đặt lại / khóa tài khoản, bật cơ sở, xem phân quyền |
+| `modules/admin.js` | – | Màn **Quản trị** (`#/admin`, `#/admin/perms`, nhóm Khác, `perm: 'users'`): bảng tài khoản (thêm → mật khẩu tạm hiện 1 lần, sửa, đặt lại MK, khóa / mở) + bảng phân quyền Trưởng khoa / Dược sĩ (chỉ Quản trị sửa) |
+| `tools/ai-local.mjs`, `chay-ai.bat` | `npm run ai` | Mô hình AI trên máy: tải llama.cpp (bản CPU Windows) + mô hình GGUF (`MODELS`: qwen3-vl-4b mặc định khi RAM ≥ 8 GB, qwen3-vl-2b cho máy ít RAM; qwen3.5-2b, gemma-3-4b đo kém, không khuyến nghị; báo trước nếu ổ không đủ chỗ) vào `LOCAL_AI_DIR` (mặc định `../AI-cuc-bo`, ngoài git), chạy `llama-server` kiểu OpenAI ở `LOCAL_AI_URL` (cổng 8081). `cliProvider()` cho `eval.mjs --cli` gọi thẳng `llama-mtmd-cli` (không cần máy chủ; **không** truyền `--log-disable` – mất luôn chữ trả về) |
 | `serve.py`, `chay.bat`                                     | –                                                                                                                                                                                                                                                                               | Chạy app ở máy local (xem đầu file)                                                                                                                                                                                                                                                                                                                                                                            |
 | `app.js`                                                     | `VM.app = { logout, start, chooser, changePassword, boot }`                                                                                                                                                                                                                                                   | `boot()` hỏi máy chủ (`VM.auth.me`) → mã cơ sở → đăng nhập → đổi mật khẩu tạm → chọn nghiệp vụ; F5 khi đang trong ca thì vào thẳng màn đang dùng; kết thúc ca (xóa phiên trên máy chủ), đổi mật khẩu                                                                                                                                                                                                                                                                                                                                                                           |
 
@@ -223,6 +234,7 @@ VM.ui.register({ id, title, group: 'retail'|'loans'|'invoices'|'system', icon,
   head: 'V-Pharma Hub' /* tùy chọn: chữ trên thanh tiêu đề thay cho title (rèm vẫn dùng title) */,
   detail: true /* tùy chọn: hiện nút "Hiển thị tất cả" cho màn có thông tin phụ .xd */,
   hot: true /* tùy chọn: tô nổi bật trên rèm */,
+  perm: 'loans' /* tùy chọn: quyền cần có (api/_perms.js FEATURES); không có quyền → ẩn khỏi rail / rèm / màn chọn nghiệp vụ, mở đường dẫn thì hiện "chưa được cấp quyền" */,
   render(view, topActions, arg) { ...; return cleanupFn /* tùy chọn */ },   // arg lấy từ #/<id>/<arg>
   badge: () => ({ n, soft, title }) /* tùy chọn, hiện số trên rail và rèm */,
   subs: () => [{ arg, label, n, tone: 'bad'|'warn', hot }] /* tùy chọn, mục con trên rèm */,
@@ -268,7 +280,7 @@ VM.ui.register({ id, title, group: 'retail'|'loans'|'invoices'|'system', icon,
 | Khóa                        | Nội dung                                                                                                                         |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `vmhub.state.v1`           | Toàn bộ state                                                                                                                   |
-| `vmhub.session`            | Người đang trong ca (bản sao thông tin từ máy chủ: `id` = tên đăng nhập in hoa, `head`, `admin` = `head`, `facility`, `facilityName`). Chỉ để vẽ giao diện; quyền thật do máy chủ kiểm tra |
+| `vmhub.session`            | Người đang trong ca (bản sao thông tin từ máy chủ: `id` = tên đăng nhập in hoa, `roleKey` admin/head/pharmacist, `head`, `admin` (= vai trò Quản trị), `perms[]`, `facility`, `facilityName`). Chỉ để vẽ giao diện; quyền thật do máy chủ kiểm tra. Kiểm tra quyền trong code: `VM.store.can('<chức năng>')` (phiên cũ chưa có `perms`: Trưởng khoa đủ quyền, Dược sĩ quyền mặc định) |
 | `vmhub.facility`           | Cơ sở nhập lần trước `{code, name}`, điền sẵn ở bước mã cơ sở |
 | `vmhub.draft.<userId>`     | Giỏ hàng POS đang dở                                                                                                          |
 | `vmhub.lastUser`           | Tên đăng nhập gần nhất (điền sẵn, không lưu mật khẩu)                                                                                                   |
@@ -281,6 +293,9 @@ VM.ui.register({ id, title, group: 'retail'|'loans'|'invoices'|'system', icon,
 | `vmhub.loanStats`          | Lựa chọn ở màn Thống kê vay: `{g:'day'                                                                                      |
 | `vmhub.detail`             | Nút "Hiển thị tất cả": `1` hiện thông tin chi tiết (`.xd`), `0` / không có = tối giản (mặc định)             |
 | `vmhub.qtDay`              | Lựa chọn ở hộp Copy quyết toán trong ngày: `{by:'recv'                                                                     |
+| `vmhub.loanDir`            | Chiều vay đang lọc ở Sổ vay: `''` cả 2 chiều, `Y001` Nhà thuốc vay, `Y003` Kho nội trú vay |
+| `vmhub.device`             | Mã ngẫu nhiên của trình duyệt này (`core/sync.js`), máy chủ dùng để biết mã vay / mã đơn trùng là do máy khác tạo |
+| `vmhub.sync`               | Trạng thái đồng bộ: `{epoch, fac, joined, cur:{r,c,i} /* con trỏ tải về */, h:{'coll/id': mã băm lần đồng bộ trước}, st:{productId: tồn lúc đồng bộ trước}, at}`. Xóa khóa này = lần sau nối lại từ đầu (gộp, không mất dữ liệu) |
 
 IndexedDB `vmhub-backup` (**version 2**) có 2 store: `snapshots` (giữ 30 bản, có chỉ mục `at`) và `kv` (handle của thư mục sao lưu).
 
@@ -292,14 +307,14 @@ IndexedDB `vmhub-backup` (**version 2**) có 2 store: `snapshots` (giữ 30 bả
 ```
 meta{createdAt,updatedAt,rev,demo}
 settings{pharmacyName, counter, bank{bin,account,owner}, stores[{code,name,plant,fundsCenter}],
-         suppliers[], loanOverdueHours=24, expiryWarnDays=90, priceDiffPct=5, snapshotMinutes=15,
-         transfer{plant='1000', fundsCenter='1000', unit:'base'|'loan', fillLot=false},
+         suppliers[], loanOverdueHours=48 /* "chưa gạch sổ sau 2 ngày", migrate 24 → 48 một lần (seq.loan48) */, expiryWarnDays=90, priceDiffPct=5, snapshotMinutes=15,
+         transfer{plant='1000', fundsCenter='1000', unit:'base'|'loan', fillLot=true /* từ 23/11/2026, migrate một lần (seq.lotFill) */},
          ai{stt:'off'|'local'|'server'|'app'|'cloud', ocr:'lan'|'app', ocrProvider, sttProvider /* 'auto'|'openai'|'gemini'|'qwen'|'local' */, sttUrl, ocrUrl, ocrModel, allowPublic=false}}
 aiStats{ocr{docs,fields,kept}, voice{n,top1}, by{'ocr:<nhà cung cấp>/<mô hình>':{docs,fields,kept}, 'voice:<…>':{n,top1}}}   // độ chính xác đo tại khoa
 staff[{id,name,role,store,admin}]
 products[{id,code,sap,gtin,name,strength,ingredient,category:'otc'|'supp'|'device'|'other',group,store,units[{name,factor,price}],defaultUnit,stock,lot,expiry,minStock,active,image}]
 sales[{id,code,createdAt,sellerId,sellerName,customer,pid,items[{productId,code,sap,name,lot,unit,factor,qty,price,listPrice,total,special,seller}],total,payment:'qr'|'cash',status,recon:'pending'|'done',demo}]
-loans[{id,group,line,code,createdAt,createdBy,from,to,productId,itemCode,sap,name,unit,qty,lot,expiry,borrower,lender,note,confirmedBy,confirmedAt,returns[{at,qty,ref,by,note}],edits[{at,by,what}],cancelled,cancelReason,sapExport{at,by,qty,how}}]
+loans[{id,group,line,code,createdAt,createdBy,from,to,productId,itemCode,sap,name,unit,qty,lot,expiry,lotSrc:'gs1'|'catalog'|'manual',borrower,lender,note,confirmedBy,confirmedAt,returns[{at,qty,ref,by,note}],edits[{at,by,what}],cancelled,cancelReason,sapExport{at,by,qty,how}}]
       // mỗi phần tử là MỘT THUỐC; các thuốc cùng mã vay có chung `group` (VAY-yyyymmdd-001), `line` = 1,2,3…, `code` = group/line.
       // Dữ liệu cũ không có group → loanGroup(l) = l.code (mỗi phiếu cũ là 1 mã vay 1 thuốc).
 invoices[{id,book:'OPD'|'IPD',receivedAt,supplier,sellerTax,invoiceSymbol,invoiceNo,invoiceDate,refNo,prNo,poNo,itemCount,receivedBy,pharmacyReceiver,nvdReceiver,nvdAt,grNo,
@@ -314,21 +329,41 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
   - Đơn bán: `ORD-yyyymmdd-<mã quầy>-0001`. Mỗi máy phải đặt **mã quầy riêng** để không trùng mã.
   - Mã vay: `VAY-yyyymmdd-001` (lưu ở `group`); mỗi thuốc trong mã vay có `code` = `VAY-yyyymmdd-001/1`, `/2`…
   - Bộ đếm lưu trong `state.seq`.
+- **Đồng bộ giữa các máy** (25/11/2026, `core/sync.js` + `api/sync.js`; trước đó mỗi máy một bộ dữ liệu riêng nên "máy tôi khác máy bạn tôi"):
+  - Đơn vị đồng bộ là **bản ghi**: 1 phần tử của `sales` / `loans` / `invoices` / `products` / `audit` (theo `id`), 1 khóa của `settings` (trừ `counter`, `ai`), `staff` (khóa `settings/__staff`), 1 khóa của `seq`. **Không** đồng bộ: `aiStats`, `meta`, giỏ hàng / mã vay đang làm dở, tour, cài đặt hiển thị. Bản ghi không có `id` hợp lệ (`[A-Za-z0-9_.:-]{1,120}`) bị bỏ qua.
+  - Máy chủ: bảng `sync_rows (facility, coll, id, data, num, deleted, rev, dev, grp, …)` + `sync_head (facility, rev)`. Mỗi lần gửi là 1 giao dịch: tăng `sync_head.rev` trước (khóa dòng → các lần gửi của cùng cơ sở xếp hàng), mọi bản ghi gửi lên mang `rev` đó. Tải về theo con trỏ `(rev, coll, id)`, tối đa 1.000 bản ghi / 2,5 MB một trang. Chỉ thấy dữ liệu **cơ sở của mình** (`user.facility`).
+  - Trình duyệt: biết bản ghi đã đổi bằng cách so mã băm (cyrb53 của `JSON.stringify`) với `vmhub.sync.h`. Vòng đồng bộ = tải về → gửi lên, mỗi 15 giây khi tab đang hiện, 1,5 giây sau mỗi `save()`, khi quay lại tab / có mạng lại; trước khi kết thúc ca gửi nốt (`flush`, chờ tối đa 6 giây). Gửi theo lô ≤ 300 bản ghi / 1,8 MB, các thuốc cùng mã vay luôn chung 1 lô. Ghi state (`save('sync')`) và `vmhub.sync` trong **cùng một đoạn code đồng bộ** – đừng tách bằng `await`, lệch nhau sẽ làm tồn kho bị cộng 2 lần.
+  - **Gộp:** máy gửi sau thắng theo từng bản ghi, trừ: **tồn kho** gửi chênh lệch `sd` (máy chủ cộng dồn vào `num` → 2 quầy cùng bán 1 thuốc không mất lượt trừ); `loans.returns`, `loans.edits`, `invoices.history` nối thêm, không ghi đè (2 người gạch sổ cùng lúc giữ cả 2 lần); `seq` lấy số lớn nhất; `audit` chỉ thêm. Bản ghi máy này đang sửa dở mà máy khác cũng đổi: giữ bản trên máy (gửi sau), tồn kho tính lại = tồn máy chủ + phần máy này đổi.
+  - **Quyền** (kiểm tra trên máy chủ, bản ghi bị từ chối trả về bản trên máy chủ): `sales` cần `pos`, `loans` cần `loans`, `invoices` cần `invoices`; `settings/bank` cần `bank`, `suppliers` cần `invoices` hoặc `settings`, `transfer` cần `loans` hoặc `settings`, khóa khác + `__staff` cần `settings`; `products` / `audit` / `seq` chỉ cần đăng nhập.
+  - **Mã chứng từ:** số tiếp theo = max(bộ đếm, số lớn nhất đã có trong dữ liệu) + 1 (`nextCode(..., used)` trong `store.js`). 2 máy tạo cùng `VAY-…-001` trước khi kịp đồng bộ → máy chủ cấp số tiếp theo cho mã vay của máy gửi sau (`renamed`, app báo + chuyển trang chi tiết sang mã mới, ghi nhật ký). Đơn bán trùng mã của máy khác (2 máy cùng mã quầy) → **không** đổi mã (đã in / nằm trong nội dung CK), chỉ nhắc đặt mã quầy riêng (`dupCounter`).
+  - **Lần đầu nối** (chưa có `vmhub.sync`, đổi cơ sở, sau khi khôi phục / đặt lại – `rejoin()`): tải hết về; máy chủ trống thì gửi hết dữ liệu trên máy lên (máy đầu tiên đưa cả dữ liệu mẫu lên); nếu không: bỏ đơn / vay / hóa đơn **mẫu** chỉ có trên máy này, nối mặt hàng trên máy với mặt hàng trên máy chủ theo `drugId` rồi mã hàng (sửa `productId` trong đơn bán / sổ vay), bản ghi có ở cả 2 nơi lấy bản trên máy chủ, bản ghi chỉ có trên máy này gửi lên. Khôi phục / đặt lại **không** gửi lệnh xóa cho máy khác; "Xóa dữ liệu mẫu" thì có (xóa trên mọi máy).
+  - Xóa = dòng `deleted=1` trên máy chủ (máy khác xóa theo nếu bản trên máy họ chưa sửa). Nhật ký trên máy chỉ giữ 3.000 dòng: dòng cũ bị cắt không coi là xóa.
+  - Nhiều tab: chỉ tab giữ Web Lock `vmhub-sync-leader` tự đồng bộ; mọi vòng chạy trong lock `vmhub-sync-run`; tab khác vừa ghi localStorage thì `VM.store.reload()` nạp lại trước khi gộp. Dữ liệu về từ máy khác (`save('sync')`): `app.js` vẽ lại màn khi rảnh (không mở hộp thoại / tour, không đang gõ dở), nếu không thì chờ.
+  - Giao diện: chip "Đã đồng bộ · lúc …" / "Đang đồng bộ…" / "Ngoại tuyến · N thay đổi chờ gửi" / "Lỗi đồng bộ" ở cuối rèm (trên chip sao lưu) + icon trên rail; bấm = đồng bộ ngay.
+  - Kiểm tra: `tools/dev.mjs` + SQLite tạm, 2 Chrome headless 2 hồ sơ riêng (= 2 máy) lái qua DevTools Protocol, đăng nhập bằng `fetch('api/auth')` trong trang rồi **tải lại có query** (`?r=1#/…` – chỉ đổi `#` thì trang không nạp lại). Muốn làm sạch dữ liệu đồng bộ của CSDL thử: `DELETE FROM sync_rows; DELETE FROM sync_head;`.
 - **Sổ vay chỉ có 2 kho:** Y001 (Nhà thuốc) ↔ Y003 (Kho nội trú). `migrate()` tự xóa HO2 khỏi `settings.stores` của dữ liệu cũ.
+- **Định dạng ngày để nhập vào tool (SAP, file quyết toán): `DDMMYY`** (VD `221126`) – `VM.ddmmyy(v)`. Dùng cho DATE trong file điều chuyển và "Ngày hàng về" khi copy quyết toán. `VM.parseDate` đọc được cả `221126`, `22112026`, `22/11/26`, `2026-11-22` (ngày không có thật → '').
 - **Sổ vay theo mã vay** (3 màn trong `modules/loans.js`):
   - `#/loans` – màn đầu: nút lớn **"Tạo mã vay mới"** (phím `N`, hiện "Tiếp tục…" nếu có nháp) + KPI + danh sách **mỗi dòng là một mã vay**: số thuốc, từng thuốc + SL, người vay ← người cho vay, trạng thái, nút Xác nhận / Gạch sổ. Bấm dòng → trang chi tiết.
   - `#/loans/new` – tạo mã vay, 2 bước:
 
-    1. Quét mã thuốc → hiện ô **số lượng** (Enter thêm vào danh sách, Esc bỏ) → quét tiếp. Quét lại cùng thuốc + cùng lô thì cộng dồn. Nếu máy quét bắn mã vào ô số lượng (chưa Enter thuốc trước) thì thuốc trước giữ SL 1 và mở thuốc mới. Gõ tên không có trong danh mục + Enter → hàng ngoài danh mục, hỏi thêm ĐVT.
+    1. Quét mã thuốc → hiện ô **số lượng** + **LOT** + **HSD** (Enter: SL → LOT → HSD → thêm; Esc bỏ) → quét tiếp. LOT / HSD lấy từ DataMatrix (chính xác, Enter ở SL là thêm luôn), từ danh mục (chip "kiểm tra" – phải soát với hộp thật) hoặc dược sĩ gõ (`lotSrc`). HSD gõ `DDMMYY` hoặc dd/mm/yyyy. Sửa LOT / HSD ngay trên từng dòng của danh sách; bước 2 liệt kê LOT / HSD và cảnh báo thuốc còn thiếu. Quét lại cùng thuốc + cùng lô thì cộng dồn. Nếu máy quét bắn mã vào ô số lượng (chưa Enter thuốc trước) thì thuốc trước giữ SL 1 và mở thuốc mới. Gõ tên không có trong danh mục + Enter → hàng ngoài danh mục, hỏi thêm ĐVT.
     2. **"Hoàn thành vay thuốc"** (Ctrl+Enter) → chiều kho, người vay (mặc định người đang trong ca), người cho vay, tick đã xác nhận giao → **Lưu mã vay** (Enter ở ô người cho vay).
 
-    - ĐVT không chọn: lấy ĐVT nhỏ nhất của thuốc trong danh mục. Màn tạo **không** hiện mã SAP / lô / HSD / ghi chú (tự lấy từ danh mục hoặc DataMatrix).
+    - ĐVT không chọn: lấy ĐVT nhỏ nhất của thuốc trong danh mục. Màn tạo không hiện mã SAP / ghi chú.
+  - **Lọc chiều vay** (`#lDir`, 25/11/2026 – thay ô "Cả 2 kho" cũ: ô đó lọc "kho xuất **hoặc** kho nhận" nên với 2 kho luôn ra đủ mọi mã vay, không có tác dụng): Cả 2 chiều / **Nhà thuốc vay** (kho nhận `to` = Y001, Y003→Y001) / **Kho nội trú vay** (`to` = Y003), cùng cách lọc với Thống kê vay. Mỗi nút kèm số mã vay của tab đang xem; KPI, số trên tab trạng thái, danh sách, In sổ, Xuất Excel và File điều chuyển SAP (khi không chọn mã vay nào) đều theo chiều đang chọn. Lưu ở `vmhub.loanDir`.
+  - Mã vay đã gạch sổ / đã hủy: cả dòng mờ (`opacity .45`, pill xám), rê chuột thì rõ lại; thẻ thuốc đã xong ở trang chi tiết cũng mờ.
+  - **Vị trí trạng thái cố định** (góp ý của khoa 23/11/2026): cột Trạng thái là `.st-slots` 2 ô – ô trái cố định cho "Quá hạn" (trống nếu không quá hạn), ô phải cho trạng thái chính; cột thao tác `.act-slots` – ô trái "Xác nhận", ô phải luôn là **Gạch sổ / Đã gạch sổ / Đã hủy**. Dòng chỉ có 1 trạng thái vẫn giữ đúng chỗ. Trang chi tiết dùng cùng cách xếp. Điện thoại: ô trống ẩn, xếp dọc.
+  - **Cảnh báo chưa gạch sổ sau 2 ngày** (`loanOverdueHours` = 48, `VM.store.overdueText()` → "2 ngày"): KPI "Quá 2 ngày chưa gạch", Tổng quan, Cài đặt.
   - `#/loans/VAY-…` – chi tiết mã vay: thông tin chung, nút Xác nhận đã giao / Gạch sổ cả mã vay / Hủy mã vay (khi chưa thuốc nào được gạch), In phiếu, File điều chuyển SAP của riêng mã vay. Mỗi thuốc một thẻ: **thông số** (mã SAP, mã hàng, lô, HSD, ghi chú – sửa bằng "Sửa thông số", ghi vào `edits`), **lịch sử truy xuất** (ghi sổ, xác nhận, xuất file điều chuyển, sửa thông số, từng lần gạch sổ), Gạch sổ (từng phần), Hủy thuốc này.
   - Trạng thái mã vay (`voucherStatus`): `cancelled` nếu mọi thuốc bị hủy; `settled` nếu mọi thuốc còn hiệu lực đã gạch; `partial` nếu có thuốc đã gạch (một phần hoặc đủ); `pending` nếu còn thuốc chưa xác nhận; còn lại `open`. Mã vay quá hạn khi có thuốc quá hạn.
   - Badge, rèm, Tổng quan, màn chọn nghiệp vụ đều đếm theo **mã vay**. File điều chuyển SAP vẫn mỗi thuốc 1 dòng.
+- **Chọn sổ trước khi quét** (góp ý của khoa 23/11/2026: dược sĩ nhận hóa đơn phải kiểm tra lại HĐ thuộc Nội trú hay Ngoại trú): hộp "Quét hóa đơn" và form ghi tay mới đều có bước 1 **"Hóa đơn này của sổ nào?"** (Ngoại trú OPD / Nội trú IPD, phím `1` / `2`, **không chọn sẵn**); XML, ảnh, quét hàng loạt, ô quét mã khóa cho tới khi chọn. Sổ đã chọn đi theo vào form / cả lô. Lưu mà chưa có sổ → báo lỗi.
+- **Mã số thuế NCC** (`sellerTax`, góp ý của khoa 23/11/2026): ô "Mã số thuế NCC" ngay sau NCC trong form; tự điền 2 chiều (NCC đã có MST trong sổ ↔ MST đã gặp → tên NCC), OCR / XML / mã QR điền sẵn; 13 chữ số liền → `10-3`. Cảnh báo MST sai dạng (`^\d{10}(-\d{3})?$`); trùng HĐ so thêm theo MST. Hiện ở danh sách (dưới số HĐ), chi tiết, sổ in, Excel (sheet Quyết toán + Sổ hóa đơn có cột "Mã số thuế"), quét hàng loạt; ô tìm kiếm tìm theo MST.
 - **Sổ hóa đơn – quét mã trước:** form ghi tay mở ra với ô "Quét mã hóa đơn" (QR trên HĐĐT, chuỗi tra cứu, hoặc gõ số HĐ), chọn file XML, hoặc "Hàng về chưa có HĐ". Các trường khác khóa cho tới khi có một trong ba. Mã quét được điền số HĐ / ký hiệu / ngày / tổng (tô vàng); NCC đoán qua `sellerTax` của hóa đơn cũ. Sửa hóa đơn đã có thì không qua bước này.
 - **Quét hàng loạt** (Sổ hóa đơn → Quét hóa đơn → thẻ "Quét hàng loạt", `#/invoices/batch` mở lại kết quả): chọn nhiều ảnh / XML, cả thư mục (`webkitdirectory`, ẩn trên điện thoại) hoặc kéo thả; tối đa 40 file, file khác (PDF, .md…) bị bỏ qua và báo.
   - **Thứ tự = tên file**, so số tự nhiên (`localeCompare(…, {numeric:true})`: 2 < 10). Mỗi file một ô kết quả cố định theo số thứ tự (`batch.items[n-1]`); đọc song song tối đa 2 ảnh khi `ocr:'app'` (1 khi máy chủ nội bộ) nhưng kết quả luôn ghi vào ô của chính file → không lẫn đơn. XML đọc trên máy.
+  - Mô hình trên máy (`VM.ai.ocrIsLocal()`): đọc lần lượt 1 file, chờ tối đa 640 giây / file (`LOCAL_AI_TIMEOUT` phía máy chủ, mặc định 600), hộp quét ghi "AI trên máy · 1–4 phút".
   - Lỗi tạm tự thử lại 1 lần (3 giây; 15 giây nếu nhà cung cấp báo hết hạn mức / gọi quá nhanh). Lỗi cấu hình / phiên đăng nhập (`FATAL`) dừng cả lô. Nút Dừng, Thử lại từng file, Quét tiếp. Đang quét: giữ màn hình sáng (`wakeLock`), hỏi trước khi rời trang; đóng hộp vẫn quét tiếp, xong thì `done` có nút "Xem kết quả".
   - Mỗi dòng: ảnh nhỏ, NCC · số HĐ · ngày, số dòng, SL tổng, tổng tiền, kết quả. Cảnh báo: thiếu NCC / số HĐ, **trùng** HĐ trong sổ hoặc với đơn trước trong lô (cùng số HĐ bỏ số 0 đầu + cùng MST hoặc cùng tên NCC), tổng các dòng lệch tổng in. Đơn không có cảnh báo được tick sẵn.
   - Chọn sổ OPD / IPD và ngày hàng về cho cả lô. **Đối chiếu lần lượt**: mở form ghi hóa đơn (`openEditor` với `opts.batch`) cho từng đơn theo thứ tự, "Lưu & sang đơn tiếp" / "Bỏ qua đơn này" / "Về danh sách"; bấm 1 dòng để xem riêng đơn đó. **Ghi thẳng N đơn** (có hỏi lại, nhắc đơn AI chưa đối chiếu): ghi theo thứ tự file, `createdAt` tăng dần từng ms → "Quyết toán ngày" ra đúng thứ tự. Lịch sử hóa đơn ghi `Quét hàng loạt – đơn k/N (tên file)`. Ghi thẳng **không** cộng vào `aiStats` (chưa có người đối chiếu).
@@ -360,7 +395,7 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
     - Số lượng là số **còn lại** (chưa gạch sổ);
     - Kho xuất / Kho nhận là mã kho (`from` / `to`).
   - Số lượng mặc định **quy đổi về ĐVT nhỏ nhất** theo hệ số trong danh mục, VD 2 Hộp × 100 = 200. Có thể chọn "ĐVT ghi trên phiếu".
-  - LOT / DATE mặc định **để trống**, vì tool lấy từ file khác. Tick "Điền LOT / DATE" nếu muốn điền.
+  - LOT / DATE **điền theo từng thuốc đã lấy** (mặc định từ 23/11/2026, góp ý của khoa: để điều chuyển không lệch lô). **DATE dạng `DDMMYY`** (VD `221126`), giữ dạng chữ khi copy. Thuốc thiếu LOT / HSD → ô ghi "thiếu" (đỏ) + cảnh báo trong hộp; bỏ tick thì để trống như cũ.
   - plans / Funds center là giá trị cố định, mặc định `1000`, sửa ngay trong hộp. Lưu ở `settings.transfer`.
   - Phiếu bị chặn (dòng đỏ), không xuất được: thiếu mã SAP, thiếu kho, kho xuất = kho nhận, hoặc không quy đổi được ĐVT.
   - Nguồn phiếu: các phiếu đang chọn, nếu không chọn phiếu nào thì lấy tất cả phiếu đang mở.
@@ -374,7 +409,7 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
     - đầu form ghi/sửa hóa đơn, cập nhật theo từng thay đổi, kể cả ngay sau OCR / XML;
     - hộp chi tiết hóa đơn;
     - nút copy trên mỗi dòng và "Copy quyết toán" khi chọn nhiều dòng.
-  - "Copy cả 3 ô" cho ra 3 ô liền nhau theo thứ tự trên.
+  - "Copy cả 3 ô" cho ra 3 ô liền nhau theo thứ tự trên. **Ngày hàng về dạng `DDMMYY`** (VD `221126`, ô chữ – giữ số 0 đầu như `051126`), cả ở Quyết toán ngày.
   - **Copy quyết toán trong ngày** (nút "Quyết toán ngày", phím `Q`, đường dẫn `#/invoices/qt`): copy 3 trường của **mọi hóa đơn trong 1 ngày** một lần.
     - Lọc theo Ngày hàng về (mặc định) hoặc Ngày ghi sổ; cả 2 sổ / OPD / IPD; đổi ngày bằng ‹ › hoặc ô ngày. Bỏ hóa đơn đã hủy; hàng về chưa có số HĐ chỉ copy khi tick "Kèm hàng về chưa có HĐ".
     - Cách dán: **Mỗi HĐ một dòng** (3 cột) hoặc **Mỗi HĐ một cột** (3 dòng); tùy chọn kèm tiêu đề. Thứ tự hóa đơn theo giờ ghi sổ.
@@ -509,16 +544,37 @@ Mức cảnh báo của `backup.status()`:
   - dữ liệu mẫu và nhân viên mẫu đều là **tên hư cấu**;
   - không đưa tên nhân viên thật, PID hay thông tin bệnh nhân vào code hoặc docs.
 - `.gitignore` đã chặn file sao lưu `*.json` và `*.xlsx` xuất ra, vì có thể chứa dữ liệu kinh doanh hoặc bệnh nhân. **Không commit các file đó.**
-- **Quyền quản lý** (`admin`) = **Trưởng khoa** (`role: head` trên máy chủ): sửa cài đặt, đặt lại app, hủy mọi đơn, thêm / sửa thuốc trong danh mục chung. Dược sĩ chỉ hủy được **đơn của chính mình, trong ngày**. Bảng "Nhân viên" trong Cài đặt chỉ còn là danh sách gợi ý tên (sổ vay), không cấp quyền.
+- **Vai trò + phân quyền theo chức năng** (23/11/2026, góp ý "Nên có role Admin để quản lý chính các chức năng riêng biệt"):
+  - 3 vai trò: **Quản trị** (`admin`, luôn đủ quyền, người duy nhất sửa bảng phân quyền và tài khoản Quản trị), **Trưởng khoa** (`head`), **Dược sĩ** (`pharmacist`).
+  - 11 chức năng (`api/_perms.js`): `pos` (Bán hàng + Lịch sử bán + AI giọng nói), `loans` (Sổ vay + Thống kê), `invoices` (Sổ hóa đơn + AI đọc HĐ), `catalog`, `catalog_edit` (sửa danh mục chung), `dashboard`, `cancel_any` (hủy đơn người khác / ngày cũ), `bank` (TK nhận CK), `settings` (kể cả đặt lại app), `backup`, `users` (quản lý tài khoản). Mặc định: Trưởng khoa có tất cả; Dược sĩ có pos, loans, invoices, catalog, dashboard, backup.
+  - Bảng quyền lưu **theo cơ sở** (`facilities.perms`), sửa ở Khác → Quản trị → Phân quyền; người dùng nhận quyền mới khi tải lại trang / vào ca sau. Đổi vai trò / khóa / đặt lại MK → phiên của người đó chết ngay.
+  - Máy chủ kiểm tra: `api/drugs` POST cần `catalog_edit`, `api/ocr` cần `invoices`, `api/stt` cần `pos`, `api/admin` cần `users` (+ `admin` cho phân quyền / tài khoản Quản trị). Không ai tự khóa / tự đổi vai trò / tự đặt lại MK của mình; chỉ sửa được tài khoản cùng cơ sở.
+  - Phía trình duyệt: `perm` trên module (ẩn menu, chặn đường dẫn), `VM.store.can()` cho nút trong màn. Bảng "Nhân viên" trong Cài đặt chỉ còn là danh sách gợi ý tên (sổ vay), không cấp quyền.
 - **Đăng nhập** (20/11/2026): chỉ người có tài khoản do Trưởng khoa cấp (`npm run users`) mới vào được, không có đăng ký tự do.
   - Mật khẩu băm **scrypt** (N=32768, muối riêng), so sánh thời gian hằng; tên không tồn tại cũng tốn đúng thời gian và cùng câu báo lỗi (không dò được tên đăng nhập).
   - Phiên: mã ngẫu nhiên 256 bit trong cookie `HttpOnly; SameSite=Strict` (`__Host-…; Secure` trên https), 12 giờ; máy chủ chỉ lưu SHA-256 của mã. Kết thúc ca xóa phiên trên máy chủ.
   - Sai 5 lần → khóa tài khoản 15 phút; 20 lần sai từ một IP trong 15 phút → chặn IP. Mật khẩu ≥ 8 ký tự, có chữ và số, không chứa tên đăng nhập.
   - Tài khoản mới / đặt lại có mật khẩu tạm, `must_change`: chưa đổi thì mọi API khác trả 403. Đổi mật khẩu, đặt lại, khóa tài khoản, tắt cơ sở → các phiên khác chết ngay.
-  - `api/ocr`, `api/stt`, `api/drugs` đều đòi đăng nhập (`requireUser`); thêm / sửa thuốc đòi `head` **trên máy chủ** (sửa localStorage giả làm Trưởng khoa vẫn bị 403). Mọi POST bắt buộc `Content-Type: application/json` + kiểm tra `Origin` (chống CSRF).
-  - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools; các quyền trong giao diện (Cài đặt, hủy đơn) chỉ kiểm tra phía trình duyệt cho tới khi có backend chung (Phase 3).
+  - `api/ocr`, `api/stt`, `api/drugs`, `api/admin` đều đòi đăng nhập (`requireUser`) + quyền chức năng (`requireUser(req, { perm })`) **trên máy chủ** (sửa localStorage giả quyền vẫn bị 403). Mọi POST bắt buộc `Content-Type: application/json` + kiểm tra `Origin` (chống CSRF).
+  - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools. `api/sync` kiểm tra quyền theo **loại** bản ghi (đơn bán / sổ vay / hóa đơn / từng mục cài đặt) nhưng chưa kiểm tra từng thao tác bên trong (VD hủy đơn của người khác – `cancel_any` – vẫn chỉ chặn ở giao diện); máy chủ tin nội dung bản ghi do máy đã đăng nhập gửi lên.
 
 ## 8. Nhật ký thay đổi
+
+### 25/11/2026 – Đồng bộ dữ liệu giữa các máy, chọn tất cả, lưu vết gạch sổ (nhánh `Duy`)
+
+- **Vì sao 2 máy thấy khác nhau:** trước đây chỉ tài khoản và danh mục thuốc chung nằm trên máy chủ; đơn bán, sổ vay, hóa đơn, tồn kho, nhật ký nằm trong localStorage của **từng trình duyệt** (mỗi máy còn tự sinh dữ liệu mẫu riêng). Giờ đồng bộ giữa mọi máy cùng cơ sở: `api/sync.js` + bảng `sync_rows` / `sync_head` (CSDL schema 3, tự tạo), `core/sync.js` (xem §4 "Đồng bộ giữa các máy"). Mặt hàng tạo từ danh mục chung có id `pd_<mã thuốc>`; mã vay / mã đơn lấy số sau số lớn nhất đã có.
+- **Ô "chọn tất cả"** ở Lịch sử bán và Sổ vay: hiện tick khi đã chọn hết, gạch ngang khi chọn một phần, bấm lại là bỏ chọn hết; không còn dòng nào chọn được (VD tab "Đã gạch") thì ô bị khóa + mờ. Trước đây ô đầu bảng ở Lịch sử bán không được đặt lại trạng thái sau khi vẽ lại, còn ở Sổ vay tab "Đã gạch" bấm vào không có gì để chọn nên tick tự mất.
+- **Sổ vay – lưu vết gạch sổ:** "Đã gạch sổ" / "Đã hủy" ở danh sách và trang chi tiết kèm giờ + người gạch (lần gạch cuối) / người hủy; dòng "Hoàn tất – đã gạch sổ" trong lịch sử truy xuất ghi người + giờ; ô Tiến độ ghi "Hoàn tất <giờ> · <người>"; Excel sheet Mã vay thêm 2 cột. Trạng thái đã xong không còn trông như nút (mờ, viền đứt, không bấm được); ô chọn không bấm được mờ hẳn.
+- **Sổ vay – lọc chiều vay có tác dụng thật** (ô "Cả 2 kho" cũ chọn kho nào cũng ra đủ mã vay) và dòng đã gạch / đã hủy mờ hẳn (xem §4). Kiểm tra: 11/11 bước (số trên nút khớp đếm tay, mỗi chiều chỉ còn mã vay đúng kho nhận, KPI theo chiều, nhớ lựa chọn, File điều chuyển SAP theo chiều, độ mờ dòng đã gạch, 390px không tràn ngang), không lỗi JS.
+- Kiểm tra: máy chủ 23/23 (tồn kho cộng dồn 2 máy, gạch sổ 2 máy cùng lúc giữ cả 2 lần, Dược sĩ sửa TK ngân hàng bị từ chối, mã vay trùng máy khác được đổi số, `dupCounter`, bộ đếm lấy max, nhật ký không sửa được, xóa, phân trang 1.200+ bản ghi không trùng / thiếu, con trỏ vượt → `reset`, Origin lạ 403, > 400 bản ghi 413); trình duyệt 31/31 × 3 lần (2 Chrome = 2 máy: máy đầu đưa dữ liệu lên, máy sau nối vào không nhân đôi dữ liệu mẫu + nối đúng mặt hàng, 2 máy cùng bán 1 thuốc tồn trừ đủ, gạch sổ ở máy này máy kia thấy kèm người / giờ, chọn tất cả 2 màn, tự vẽ lại khi có đơn mới, mất mạng → "N thay đổi chờ" → có mạng tự gửi, xóa dữ liệu mẫu lan sang máy kia, đặt lại ứng dụng tải lại đúng dữ liệu chung, không mặt hàng trùng mã); không lỗi JS. **Chưa chạy trên Neon thật** (SQL viết chung cho Postgres / SQLite như các bảng khác).
+
+### 23/11/2026 – Góp ý của khoa (trạng thái sổ vay cố định, MST, chọn sổ trước khi quét, LOT/DATE, 2 ngày, Quản trị + phân quyền, DDMMYY) + AI đọc hóa đơn trên máy (nhánh `Duy`)
+
+- **Sổ vay:** trạng thái và nút ở ô cố định (`.st-slots` / `.act-slots`); cảnh báo "chưa gạch sổ sau 2 ngày" (`loanOverdueHours` 24 → 48, migrate một lần); nhập LOT / HSD cho từng thuốc khi tạo mã vay (`lotSrc`); file điều chuyển SAP điền LOT / DATE mặc định, DATE dạng `DDMMYY`, báo thuốc thiếu lô.
+- **Sổ hóa đơn:** bước chọn sổ OPD / IPD trước khi quét / ghi tay (phím 1 / 2, không chọn sẵn); ô Mã số thuế NCC (tự điền 2 chiều, kiểm tra dạng, hiện ở danh sách / chi tiết / in / Excel / tìm kiếm); "Ngày hàng về" khi copy quyết toán dạng `DDMMYY`. **Sửa lỗi:** phím 1 / 2 ở hộp chọn sổ không ăn khi focus còn ở trang phía sau (giờ chỉ xử lý khi hộp là lớp trên cùng).
+- **Quản trị + phân quyền** (xem §7): vai trò `admin`, 11 chức năng, bảng quyền theo cơ sở (`facilities.perms`, CSDL schema 2 tự nâng), màn Khác → Quản trị, `api/admin`, `npm run users -- add … --role admin` / `perms`.
+- **AI trên máy** (`tools/ai-local.mjs`, `npm run ai`, `chay-ai.bat`): llama.cpp CPU + Qwen3-VL GGUF, nhà cung cấp `local` mặc định khi không có khóa; quét hàng loạt đọc lần lượt, chờ tới 640 giây / HĐ. Đo 4 mô hình trên 15 hóa đơn mẫu (bảng ở docs/AI-cuc-bo.md): Qwen3-VL 4B 89,1% số ô / 46,7% quyết toán đúng / ~3 phút; 2B 66,9% / 13,3%; Qwen3.5 2B 60,9%; Gemma 3 4B 32,3% (đã xóa 2 mô hình kém khỏi máy). Thêm `tidyOcr` (`api/_prompt.js`, giữ khớp `tidyTax` / `tidySymbol` trong `ai.js`) + 1 quy tắc prompt về ký hiệu / MST; `eval.mjs --rescore`.
+- Kiểm tra: máy chủ 38/38 (SQLite tạm: phân quyền từng API, Quản trị / Trưởng khoa / Dược sĩ, không tự khóa / tự đổi vai trò, chỉ trong cơ sở mình, nâng CSDL schema 1 → 2 giữ tài khoản + khóa ngoại); trình duyệt 25/25 (Chrome headless qua DevTools Protocol trên `dev.mjs` + SQLite tạm + máy chủ llama giả: ẩn menu / chặn đường dẫn theo quyền, thêm tài khoản + bảng quyền, bước chọn sổ + OCR "local" + MST + DDMMYY, vị trí trạng thái sổ vay, "Quá 2 ngày", file điều chuyển LOT / DATE, 390px không tràn ngang); không lỗi JS. Chưa chạy `llama-server` thật trong app (lệnh chạy nền bị chặn) – mô hình thật mới chỉ chạy qua `eval --cli`.
 
 ### 22/11/2026 – Quét hóa đơn hàng loạt + bộ hóa đơn mẫu nhiều kiểu (nhánh `Duy`)
 
@@ -721,14 +777,14 @@ Mức cảnh báo của `backup.status()`:
 
 **Phase 2 – thử nghiệm tại khoa:**
 
-- quản lý tài khoản ngay trong app (hiện dùng `npm run users` trên máy có quyền vào cơ sở dữ liệu); đăng nhập khi mất mạng;
+- ~~quản lý tài khoản ngay trong app~~ (xong 23/11/2026: Khác → Quản trị); phân quyền theo từng người (hiện theo vai trò); đăng nhập khi mất mạng;
 - dùng giá hợp đồng để cảnh báo lệch giá;
 - in mã QR cho kệ hoặc lô hàng;
 - kiểm kê.
 
 **Phase 3:**
 
-- backend dùng chung cho nhiều máy, thay localStorage;
+- ~~backend dùng chung cho nhiều máy~~ (25/11/2026: đồng bộ qua `api/sync`, localStorage vẫn là bản làm việc trên từng máy); còn lại: kiểm tra từng thao tác nghiệp vụ trên máy chủ (hủy đơn, sửa giá…), mã hóa dữ liệu trên máy;
 - tích hợp OH/SAP;
 - đối soát QR tự động.
 

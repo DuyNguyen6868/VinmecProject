@@ -1,6 +1,7 @@
 /* Danh mục thuốc chung toàn hệ thống (api/drugs, cơ sở dữ liệu trên máy chủ).
    - Thông tin gốc (mã, tên, nhóm, hàm lượng, ĐVT + giá, mã SAP, mã vạch, đang bán / ngừng bán) lấy từ máy chủ, chỉ Trưởng khoa thêm / sửa.
-   - Tồn kho, số lô, HSD, tồn tối thiểu vẫn của riêng nhà thuốc này (state.products trên máy), không gửi lên máy chủ.
+   - Tồn kho, số lô, HSD, tồn tối thiểu là của riêng từng cơ sở: không vào danh mục chung, chỉ đồng bộ giữa các máy cùng cơ sở (core/sync.js).
+   - Mặt hàng tạo từ danh mục chung có mã cố định pd_<mã thuốc> → các máy tạo ra cùng một mặt hàng, đồng bộ không bị nhân đôi.
    - Mặt hàng trên máy được nối với thuốc trên máy chủ qua p.drugId (lần đầu khớp theo mã hàng); p.drugVersion để biết có bản mới. */
 'use strict';
 (function (VM) {
@@ -9,7 +10,7 @@
   const S = () => VM.store.state;
   let inflight = null, lastAt = 0, started = false;
 
-  const isHead = () => !!(VM.store.currentUser() || {}).head;
+  const isHead = () => VM.store.can('catalog_edit'); // quyền thêm / sửa thuốc (mặc định Trưởng khoa + Quản trị)
   /** Phần thông tin gốc của một mặt hàng (gửi lên máy chủ) */
   const payload = p => ({
     code: p.code, sap: p.sap || '', gtin: p.gtin || '', name: p.name, strength: p.strength || '', ingredient: p.ingredient || '', category: p.category,
@@ -21,7 +22,7 @@
     const list = S().products;
     p = p || list.find(x => x.drugId === d.id) || list.find(x => !x.drugId && String(x.code).toLowerCase() === d.code.toLowerCase());
     let how = 'updated';
-    if (!p) { p = { id: VM.uid('p_'), stock: 0, lot: '', expiry: '', minStock: 10, image: '' }; list.push(p); how = 'added'; }
+    if (!p) { p = { id: 'pd_' + d.id, stock: 0, lot: '', expiry: '', minStock: 10, image: '' }; list.push(p); how = 'added'; }
     else if (p.drugId === d.id && p.drugVersion === d.version) return '';
     MASTER.forEach(k => { p[k] = k === 'units' ? d.units.map(u => Object.assign({}, u)) : d[k]; });
     Object.assign(p, { drugId: d.id, drugVersion: d.version, updatedAt: d.updatedAt, updatedBy: d.updatedBy });

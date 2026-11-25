@@ -10,7 +10,7 @@
   function render(view, top) {
     draft = JSON.parse(JSON.stringify({ settings: S().settings, staff: S().staff }));
     dirty = false;
-    const admin = VM.store.isAdmin();
+    const admin = VM.store.can('settings');
     top.innerHTML = `<button class="btn" id="stXls" title="Xuất danh sách kho, nhân viên, nhà cung cấp, ngưỡng cảnh báo">${icon('download')}<span class="label">Xuất Excel</span></button><button class="btn ghost" id="stUndo" disabled>${icon('undo')}<span class="label">Hoàn tác</span></button><button class="btn primary" id="stSave" disabled>${icon('check')}<span class="label">Lưu cài đặt</span></button>`;
     const st = draft.settings, v = x => esc(x == null ? '' : x);
     const provOpts = cur => Object.entries(VM.ai.PROVIDERS).map(([k, l]) => `<option value="${k}" ${(cur || 'auto') === k ? 'selected' : ''}>${esc(l)}</option>`).join('');
@@ -44,7 +44,7 @@
           <div class="card-b"><textarea class="textarea" id="stSup" style="min-height:160px">${esc(st.suppliers.join('\n'))}</textarea></div></div>
         <div class="card c6"><div class="card-h"><div class="kpi-ic warn" style="width:38px;height:38px">${icon('alert')}</div><div><h3>Ngưỡng cảnh báo</h3><div class="sub">Áp dụng cho badge menu, bảng điều khiển và các sổ</div></div></div>
           <div class="card-b form-grid">
-            ${num('loanOverdueHours', 'Phiếu vay quá hạn sau (giờ)', st.loanOverdueHours)}
+            ${num('loanOverdueHours', 'Cảnh báo mã vay chưa gạch sổ sau (giờ) – 48 = 2 ngày', st.loanOverdueHours)}
             ${num('expiryWarnDays', 'Cảnh báo hạn dùng trước (ngày)', st.expiryWarnDays)}
             ${num('priceDiffPct', 'Chênh lệch giá nhập cần hỏi QLD (%)', st.priceDiffPct)}
             ${num('snapshotMinutes', 'Tạo điểm khôi phục mỗi (phút)', st.snapshotMinutes)}
@@ -84,7 +84,7 @@
       [...sel.options].forEach(o => {
         if (o.value === 'auto') { o.textContent = `${VM.ai.PROVIDERS.auto}${r.defaults && r.defaults[kind] ? ' – ' + pname(r.defaults[kind]) : ''}`; return; }
         const p = (r.providers || {})[o.value], ok = p && p.ready && p[kind].length;
-        o.disabled = !ok; o.textContent = `${pname(o.value)}${ok ? ' · ' + p[kind][0] : p && p.ready ? ' · chưa đặt mô hình' : ' · chưa có khóa'}`;
+        o.disabled = !ok; o.textContent = `${pname(o.value)}${ok ? ' · ' + p[kind][0] + (p.online === false ? ' · chưa chạy' : '') : p && p.ready ? ' · chưa đặt mô hình' : o.value === 'local' ? ' · chưa cấu hình (npm run ai)' : ' · chưa có khóa'}`;
       });
     });
     const appHint = async () => {
@@ -96,7 +96,9 @@
         const r = await VM.ai.health(); if (!$('#aiAppHint')) return;
         markProv(r);
         const ready = Object.entries(r.providers || {}).filter(([, p]) => p.ready).map(([id]) => pname(id));
-        h.innerHTML = r.ready ? `<b style="color:var(--success)">Sẵn sàng</b> · ${esc(ready.join(', '))}` : '<b style="color:var(--danger)">Máy chủ chưa có khóa AI nào</b> – điền khóa vào .env (npm run dev) hoặc biến môi trường trên Vercel rồi deploy lại.';
+        const lp = (r.providers || {}).local, off = lp && lp.ready && lp.online === false;
+        h.innerHTML = (r.ready ? `<b style="color:var(--success)">Sẵn sàng</b> · ${esc(ready.join(', '))}` : '<b style="color:var(--danger)">Máy chủ chưa có khóa AI nào</b> – điền khóa vào .env (npm run dev), chạy mô hình trên máy (npm run ai) hoặc đặt biến môi trường trên Vercel rồi deploy lại.')
+          + (off ? '<br><b style="color:var(--warning)">Máy chủ AI trên máy chưa chạy</b> – nhấp đúp <span class="mono">chay-ai.bat</span> (hoặc <span class="mono">npm run ai</span>) và để cửa sổ đó mở.' : lp && lp.online ? '<br>Mô hình trên máy đang chạy: ảnh hóa đơn không gửi ra Internet, mỗi hóa đơn mất khoảng 1–4 phút.' : '');
       } catch (e) { if ($('#aiAppHint')) h.innerHTML = `<b style="color:var(--danger)">${esc(e.message)}</b>`; }
     };
     appHint();
@@ -136,7 +138,7 @@
       'Nhân viên': [['Mã NV', 'Họ tên', 'Vai trò', 'Kho', 'Quản lý'], ...S().staff.map(x => [x.id, x.name, x.role, x.store, x.admin ? 'Có' : ''])],
       'Nhà cung cấp': [['Nhà cung cấp'], ...st.suppliers.map(x => [x])],
       'Thông số': [['Thông số', 'Giá trị'], ['Tên nhà thuốc', st.pharmacyName], ['Mã quầy', st.counter],
-        ['Phiếu vay quá hạn sau (giờ)', st.loanOverdueHours], ['Cảnh báo hạn dùng trước (ngày)', st.expiryWarnDays],
+        ['Cảnh báo mã vay chưa gạch sổ sau (giờ)', st.loanOverdueHours], ['Cảnh báo hạn dùng trước (ngày)', st.expiryWarnDays],
         ['Chênh lệch giá nhập cần hỏi (%)', st.priceDiffPct], ['Tạo điểm khôi phục mỗi (phút)', st.snapshotMinutes],
         ['File điều chuyển – plans', tr.plant || ''], ['File điều chuyển – Funds center', tr.fundsCenter || ''], ['File điều chuyển – số lượng theo', tr.unit === 'loan' ? 'ĐVT ghi trên phiếu' : 'ĐVT nhỏ nhất'],
         ['Giọng nói', (VM.ai.MODES[st.ai.stt] || {}).label || st.ai.stt], ['OCR hóa đơn', (VM.ai.OCR_MODES[st.ai.ocr] || {}).label || st.ai.ocr], ['Nhà cung cấp OCR', VM.ai.PROVIDERS[st.ai.ocrProvider || 'auto']], ['Nhà cung cấp giọng nói', VM.ai.PROVIDERS[st.ai.sttProvider || 'auto']], ['Máy chủ OCR', st.ai.ocrUrl], ['Mô hình OCR', st.ai.ocrModel]],
@@ -203,5 +205,5 @@
     VM.ui.done('Đã lưu cài đặt');
   }
 
-  VM.ui.register({ id: 'settings', title: 'Cài đặt', group: 'system', icon: 'sliders', render });
+  VM.ui.register({ id: 'settings', title: 'Cài đặt', group: 'system', icon: 'sliders', perm: 'settings', render });
 })(window.VM);

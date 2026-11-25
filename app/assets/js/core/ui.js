@@ -15,6 +15,12 @@
   };
   const register = def => modules.push(def);
   const groupOf = id => (modules.find(m => m.id === id) || {}).group;
+  // Phân quyền theo chức năng: module khai báo perm (VD 'loans') → chỉ hiện / mở được khi tài khoản có quyền đó (VM.store.can).
+  // Máy chủ kiểm tra lại ở các API (danh mục chung, AI, quản trị); phần còn lại là dữ liệu trên máy.
+  const allowed = m => !!m && (!m.perm || VM.store.can(m.perm));
+  const homeOf = g => { const G = GROUPS[g]; const h = modules.find(m => m.id === G.home); return allowed(h) ? h.id : ((modules.find(m => m.group === g && allowed(m)) || {}).id || ''); };
+  const groupOk = g => !!homeOf(g);
+  const firstAllowed = () => (modules.find(m => m.id === 'pos' && allowed(m)) || modules.find(allowed) || {}).id || '';
   const curtainOpen = () => { const v = localStorage.getItem(LS_CUR); return v === null ? window.innerWidth >= 1200 : v === '1' && window.innerWidth >= 768; };
 
   function shell() {
@@ -25,6 +31,7 @@
           <div class="rail-main" id="rail"></div>
           <div class="rail-foot">
             <button class="rail-btn" data-g="system" id="railSys" title="Tổng quan, sao lưu, cài đặt">${icon('grid')}<span>Khác</span></button>
+            <button class="rail-dot sync" id="syncDot" title="Đồng bộ giữa các máy">${icon('refresh', 's')}</button>
             <button class="rail-dot" id="backupDot" title="Trạng thái sao lưu"><span class="dot"></span></button>
             <button class="avatar rail-av" id="railMe" title="Đổi ca / Đăng xuất"></button>
           </div>
@@ -33,6 +40,7 @@
           <div class="cur-h"><b id="curTitle"></b><button class="btn ghost icon sm" id="curClose" title="Thu gọn rèm" aria-label="Thu gọn">${icon('chevl', 's')}</button></div>
           <div class="cur-list" id="curList"></div>
           <div class="cur-foot">
+            <button class="backup-chip sync" id="syncChip" title="Đồng bộ dữ liệu giữa các máy cùng cơ sở – bấm để đồng bộ ngay">${icon('refresh', 's')}<span><b id="syTitle">Đồng bộ</b><span id="sySub"></span></span></button>
             <button class="backup-chip" id="backupChip" title="Trạng thái sao lưu"><span class="dot"></span><span><b id="bkTitle">Đang kiểm tra…</b><span id="bkSub"></span></span></button>
             <div class="me" id="me"></div>
           </div>
@@ -53,6 +61,7 @@
     $('#curOpen').onclick = () => setCur(!$('#app').classList.contains('cur-open'));
     $('#scrim').onclick = () => setCur(false);
     $('#backupChip').onclick = $('#backupDot').onclick = () => go('backup');
+    $('#syncChip').onclick = $('#syncDot').onclick = () => { if (VM.sync) VM.sync.run(); };
     $('#railMe').onclick = () => VM.app.logout();
     $('#railSys').onclick = () => railClick('system');
     $('#tourBtn').onclick = () => VM.tour && current && VM.tour.start(current, true);
@@ -67,6 +76,7 @@
     renderMe();
     renderNav();
     renderBackupChip();
+    renderSyncChip();
   }
   // Tối giản: mặc định chỉ hiện thông tin cần thiết; phần tử .xd (chi tiết) chỉ hiện khi bật "Hiển thị tất cả"
   function setDetail(on, silent) {
@@ -94,8 +104,8 @@
   // Nhóm không có rèm (noCur: Sổ vay, Hóa đơn – bỏ theo yêu cầu khoa 19/11/2026) thì luôn về trang chính của nhóm.
   function railClick(g) {
     if (groupOf(current) === g && !GROUPS[g].noCur) { setCur(!$('#app').classList.contains('cur-open')); return; }
-    if (GROUPS[g].noCur && current === GROUPS[g].home && !currentArg) return;
-    go(GROUPS[g].home);
+    if (GROUPS[g].noCur && current === homeOf(g) && !currentArg) return;
+    if (homeOf(g)) go(homeOf(g));
   }
 
   function renderMe() {
@@ -114,19 +124,20 @@
     const rail = $('#rail');
     if (!rail) return;
     const g = groupOf(current);
-    rail.innerHTML = ['retail', 'loans', 'invoices'].map(k => {
+    rail.innerHTML = ['retail', 'loans', 'invoices'].filter(groupOk).map(k => {
       const G = GROUPS[k];
-      const bs = modules.filter(m => m.group === k && m.badge).map(m => m.badge()).filter(b => b && b.n);
+      const bs = modules.filter(m => m.group === k && m.badge && allowed(m)).map(m => m.badge()).filter(b => b && b.n);
       const n = VM.sum(bs, b => b.n), soft = bs.every(b => b.soft);
       return `<button class="rail-btn ${g === k ? 'active' : ''}" data-g="${k}" data-area="${k}" title="${esc(G.full || G.label)}" ${g === k ? 'aria-current="page"' : ''}>${icon(G.icon, 'l')}<span>${G.label}</span>${badgeHtml({ n, soft })}</button>`;
     }).join('');
     $$('#rail [data-g]').forEach(b => b.onclick = () => railClick(b.dataset.g));
     $('#railSys').classList.toggle('active', g === 'system');
+    $('#railSys').classList.toggle('hidden', !groupOk('system'));
     // Rèm: chức năng con của nhóm đang mở; mục hay dùng (hot) được làm nổi bật
     const G = GROUPS[g] || GROUPS.retail;
     $('#curTitle').textContent = G.full || G.label;
     let html = '', i = 0;
-    modules.filter(m => m.group === g).forEach(m => {
+    modules.filter(m => m.group === g && allowed(m)).forEach(m => {
       const act = current === m.id;
       const subs = m.subs ? m.subs() : [];
       const onSub = act && subs.some(s => s.arg === currentArg);
@@ -150,10 +161,20 @@
     $('#backupDot').title = $('#bkTitle').textContent + ' · ' + $('#bkSub').textContent;
   }
 
+  function renderSyncChip() {
+    if (!$('#syncChip') || !VM.sync) return;
+    const st = VM.sync.status();
+    [$('#syncChip'), $('#syncDot')].forEach(chip => { chip.classList.remove('warn', 'bad', 'busy', 'idle'); if (st.level !== 'ok') chip.classList.add(st.level); });
+    $('#syTitle').textContent = st.title;
+    $('#sySub').textContent = st.sub;
+    $('#syncDot').title = st.title + ' · ' + st.sub;
+  }
+
   function go(id) { if (location.hash !== '#/' + id) location.hash = '#/' + id; else route(); }
   function route() {
     const mm = location.hash.match(/^#\/([\w-]+)(?:\/([\w-]+))?/) || [];
-    const m = modules.find(x => x.id === mm[1]) || modules.find(x => x.id === 'pos');
+    const want = modules.find(x => x.id === mm[1]);
+    const m = want || modules.find(x => x.id === firstAllowed()) || modules[0];
     if (typeof cleanup === 'function') { try { cleanup(); } catch (e) { } }
     cleanup = null;
     current = m.id; currentArg = m.id === mm[1] ? (mm[2] || '') : '';
@@ -167,6 +188,12 @@
     const view = $('#view');
     view.innerHTML = '';
     view.className = 'content view-' + m.id;
+    if (!allowed(m)) {
+      view.innerHTML = `<div class="card"><div class="card-body">${empty('shield', 'Tài khoản chưa được cấp quyền dùng “' + m.title + '”', 'Nhờ Quản trị cấp quyền ở Khác → Quản trị → Phân quyền, rồi tải lại trang (F5).')}</div></div>`;
+      if (firstAllowed()) { const b = document.createElement('div'); b.className = 'row'; b.style.cssText = 'justify-content:center;margin-top:12px'; b.innerHTML = `<button class="btn primary" id="noPermGo">${icon('arrowr', 's')} Về màn được phép</button>`; view.firstElementChild.querySelector('.card-body').appendChild(b); $('#noPermGo').onclick = () => go(firstAllowed()); }
+      fitTop(); renderNav(); window.scrollTo(0, 0); $('#tourBtn').classList.add('hidden');
+      return;
+    }
     cleanup = m.render(view, $('#topActions'), currentArg);
     fitTop();
     renderNav();
@@ -375,5 +402,5 @@
     return o;
   }
 
-  VM.ui = { register, shell, route, go, rerender, teardown, renderNav, renderMe, renderBackupChip, toast, done, modal, confirm, print, pill, empty, staffOptions, storeOptions, formData, suggest, catBar, unitPick, bindUnitPick, UNITS, get current() { return current; }, modules };
+  VM.ui = { register, shell, route, go, rerender, teardown, renderNav, renderMe, renderBackupChip, renderSyncChip, toast, done, modal, confirm, print, pill, empty, staffOptions, storeOptions, formData, suggest, catBar, unitPick, bindUnitPick, UNITS, get current() { return current; }, modules, allowed, firstAllowed };
 })(window.VM);

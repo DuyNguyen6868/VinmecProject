@@ -420,7 +420,7 @@
   }
 
   VM.catalog = { openEditor, catFrom, storeFrom, parseRow, HEAD };
-  VM.ui.register({ id: 'catalog', title: 'Danh mục hàng', group: 'retail', icon: 'package', render, detail: true,
+  VM.ui.register({ id: 'catalog', title: 'Danh mục hàng', group: 'retail', icon: 'package', perm: 'catalog', render, detail: true,
     badge: () => { const n = S().products.filter(p => p.active && VM.store.productIssue(p) && VM.store.productIssue(p).level === 'bad').length; return { n, title: n + ' mặt hàng hết hàng/hết hạn' }; },
     tour: () => [
       { el: '#cBar .cat-tabs', title: 'Lọc theo nhóm', text: 'Bấm <b>Thuốc</b>, <b>TPCN</b>, <b>Vật tư</b> hoặc <b>Khác</b> để chỉ xem nhóm đó; số bên cạnh là số mặt hàng.' },

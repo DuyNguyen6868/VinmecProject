@@ -307,10 +307,10 @@
 
   // Chỉ Quản lý được đổi (đổi tài khoản = đổi nơi nhận tiền của khách), mọi lần đổi ghi nhật ký
   function openBank(onSaved) {
-    const admin = VM.store.isAdmin(), b = S().settings.bank || {};
+    const admin = VM.store.can('bank'), b = S().settings.bank || {};
     VM.ui.modal({
       title: 'Tài khoản nhận chuyển khoản', sub: 'Dùng để tạo mã VietQR kèm số tiền và mã đơn', ic: 'qr',
-      body: `${admin ? '' : `<div class="alert warn" style="margin-bottom:14px">${icon('info', 's')}<span>Chỉ <b>Quản lý</b> được đổi tài khoản nhận tiền. Nhờ quản lý vào ca để nhập, trong lúc chờ hãy thu tiền mặt.</span></div>`}
+      body: `${admin ? '' : `<div class="alert warn" style="margin-bottom:14px">${icon('info', 's')}<span>Tài khoản của bạn chưa có quyền <b>đổi tài khoản nhận tiền</b>. Nhờ Trưởng khoa / Quản trị nhập, trong lúc chờ hãy thu tiền mặt.</span></div>`}
         <fieldset ${admin ? '' : 'disabled'} style="border:0;padding:0;margin:0"><div class="form-grid">
           <div class="field c6"><label for="bkBin">Ngân hàng <span class="req">*</span></label><select class="select" id="bkBin" name="bin"><option value="">— Chọn ngân hàng —</option>${VM.store.BANKS.map(([v, n]) => `<option value="${v}" ${b.bin === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
           <div class="field c6"><label for="bkAcc">Số tài khoản <span class="req">*</span></label><input class="input mono" id="bkAcc" name="account" inputmode="numeric" autocomplete="off" value="${esc(b.account || '')}" placeholder="VD: 1122334455"></div>
@@ -345,7 +345,7 @@
   function openPay(mode) {
     const issue = cartIssue();
     if (issue) { VM.ui.toast(issue, 'warn'); return; }
-    const t = total(), code = VM.store.orderCode(true), memo = VM.store.payMemo(code), admin = VM.store.isAdmin();
+    const t = total(), code = VM.store.orderCode(true), memo = VM.store.payMemo(code), admin = VM.store.can('bank');
     let hasBank = bankOk(), unbind = null;
     const cashQuick = [...new Set([t, Math.ceil(t / 10000) * 10000, Math.ceil(t / 50000) * 50000, Math.ceil(t / 100000) * 100000, Math.ceil(t / 200000) * 200000, Math.ceil(t / 500000) * 500000])].filter(v => v >= t).slice(0, 4);
     VM.ui.modal({
@@ -395,7 +395,7 @@
           const pane = el.querySelector('#qrPane'), b = S().settings.bank || {};
           hasBank = bankOk();
           pane.innerHTML = !hasBank
-            ? `<div class="alert warn">${icon('alert', 's')}<span>Chưa có tài khoản nhận chuyển khoản nên chưa tạo được mã QR. ${admin ? 'Nhập tài khoản ngay tại đây' : 'Nhờ <b>Quản lý</b> nhập tài khoản'}, hoặc chọn <b>Tiền mặt</b>.</span></div>
+            ? `<div class="alert warn">${icon('alert', 's')}<span>Chưa có tài khoản nhận chuyển khoản nên chưa tạo được mã QR. ${admin ? 'Nhập tài khoản ngay tại đây' : 'Nhờ <b>Trưởng khoa / Quản trị</b> nhập tài khoản'}, hoặc chọn <b>Tiền mặt</b>.</span></div>
               ${admin ? `<button type="button" class="btn primary" data-bank style="margin-top:12px">${icon('qr', 's')} Nhập tài khoản nhận tiền</button>` : ''}`
             : `<div class="pay-panel"><div class="qr-box" id="qrBox"></div>
               <div><div class="muted small">Số tiền cần chuyển</div><div class="amount-big">${money(t)}</div>
@@ -492,11 +492,11 @@
 
   // Mẹo dùng micro: cách nói, sau khi nói thì làm gì, khi nghe sai thì sửa thế nào
   function openVoiceTips() {
-    const ai = S().settings.ai, off = ai.stt === 'off', admin = VM.store.isAdmin();
+    const ai = S().settings.ai, off = ai.stt === 'off', admin = VM.store.can('settings');
     const tip = (ic, t, d) => `<li><span class="vt-ic">${icon(ic, 's')}</span><div><b>${t}</b><span>${d}</span></div></li>`;
     VM.ui.modal({
       title: 'Mẹo tìm thuốc bằng giọng nói', sub: 'Nói tên thuốc thay vì gõ – app lọc danh sách, dược sĩ chọn đúng dòng', ic: 'mic',
-      body: `${off ? `<div class="alert warn" style="margin-bottom:12px">${icon('alert', 's')}<span>Giọng nói đang <b>tắt</b>. ${admin ? 'Bật ở Khác → Cài đặt → thẻ AI.' : 'Nhờ Quản lý bật ở Khác → Cài đặt → thẻ AI.'}</span></div>` : ''}
+      body: `${off ? `<div class="alert warn" style="margin-bottom:12px">${icon('alert', 's')}<span>Giọng nói đang <b>tắt</b>. ${admin ? 'Bật ở Khác → Cài đặt → thẻ AI.' : 'Nhờ Trưởng khoa / Quản trị bật ở Khác → Cài đặt → thẻ AI.'}</span></div>` : ''}
         <ol class="voice-tips">
           ${tip('mic', 'Bấm micro hoặc phím F3 rồi nói', 'Nút micro chuyển đỏ là đang nghe. Nói xong bấm lại micro (hoặc F3) để dừng; tối đa khoảng 10 giây.')}
           ${tip('pill', 'Tên thuốc + số lượng + đơn vị', 'VD: <q>Paracetamol hai vỉ</q>, <q>Smecta 3 gói</q>. Nói tên biệt dược hoặc hoạt chất, thêm hàm lượng nếu có nhiều loại: <q>Omeprazole 20</q>.')}
@@ -585,7 +585,7 @@
   }
 
   VM.pos = { printReceipt, receiptHtml };
-  VM.ui.register({ id: 'pos', title: 'Bán hàng', head: 'V-Pharma Hub', group: 'retail', icon: 'cart', render, hot: true, detail: true,
+  VM.ui.register({ id: 'pos', title: 'Bán hàng', head: 'V-Pharma Hub', group: 'retail', icon: 'cart', perm: 'pos', render, hot: true, detail: true,
     keys: [['F2', 'Tìm hàng'], ['↑ ↓ Enter', 'Chọn hàng'], ['F3', 'Giọng nói'], ['Esc', 'Xóa ô tìm / nghe sai'], ['F4', 'Thanh toán QR'], ['F8', 'Tiền mặt'], ['F9', 'Đơn mới']],
     tour: () => [
       { el: '#posSearchBox', title: 'Tìm hoặc quét thuốc', text: 'Gõ 1–2 chữ tên thuốc, hoạt chất hoặc mã (không dấu cũng được), danh sách bên dưới lọc ngay. Gõ <b>“2 para”</b> để thêm kèm số lượng. Máy quét mã vạch / DataMatrix: quét thẳng vào ô này. Phím tắt <kbd>F2</kbd>.' },

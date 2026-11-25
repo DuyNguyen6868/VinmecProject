@@ -9,11 +9,26 @@ Chỉ trả về MỘT đối tượng JSON hợp lệ, không giải thích, th
 Quy tắc:
 - Chép đúng ký tự nhìn thấy trên ảnh. KHÔNG đoán, KHÔNG bịa. Ô không đọc được thì để "" (chữ) hoặc null (số).
 - supplier là ĐƠN VỊ BÁN HÀNG (không phải người mua). invoiceNo là "Số" hóa đơn, giữ nguyên số 0 ở đầu.
+- invoiceSymbol là "Ký hiệu" hóa đơn, dạng 1C26TAA (chữ số 1, KHÔNG phải chữ I); KHÔNG lấy tên mẫu như "HÓA ĐƠN GTGT". supplierTaxCode chỉ gồm chữ số (bỏ chữ "MST").
 - Số tiền / số lượng là số thuần (bỏ dấu chấm, dấu phẩy phân cách hàng nghìn). taxRate là phần trăm: 0, 5, 8 hoặc 10.
 - "amount" của dòng là THÀNH TIỀN CHƯA THUẾ (= số lượng × đơn giá − chiết khấu). Hóa đơn có thêm cột "Tiền thuế" / "Cộng" / "Thành tiền sau thuế" thì KHÔNG lấy các cột đó cho "amount".
 - Ngày ở Việt Nam viết NGÀY trước THÁNG: 06/08/29 hoặc 06-08-2029 là ngày 6 tháng 8 năm 2029 → "2029-08-06". Năm 2 chữ số → 20yy.
 - Mỗi dòng hàng là một phần tử trong "lines", giữ đúng thứ tự trên hóa đơn. Số lô / hạn dùng thường nằm trong tên hàng hoặc cột riêng.
 - Ảnh không phải hóa đơn thì trả về {"error":"not_invoice"}.`;
+
+/** Dọn lỗi hay gặp của mô hình nhỏ ở đầu hóa đơn (giữ khớp với tidy() trong app/assets/js/core/ai.js):
+ *  MST: bỏ chữ "MST", dấu cách, chấm → chỉ còn số (13 số liền → 10-3).
+ *  Ký hiệu: "IC26TAA" → "1C26TAA" (đọc nhầm số 1 thành I / l); tên mẫu ("HÓA ĐƠN GTGT"…) → "" (để trống còn hơn sai). */
+export function tidyOcr(o) {
+  if (!o || typeof o !== 'object') return o;
+  const tax = String(o.supplierTaxCode ?? '').replace(/[^0-9-]/g, '').replace(/^-+|-+$/g, '');
+  o.supplierTaxCode = /^\d{13}$/.test(tax) ? tax.slice(0, 10) + '-' + tax.slice(10) : tax;
+  let sym = String(o.invoiceSymbol ?? '').toUpperCase().replace(/\s+/g, '');
+  if (/^[IL|][CK]\d{2}[A-Z]{3}$/.test(sym)) sym = '1' + sym.slice(1);
+  if (sym && !/^[A-Z0-9/-]{1,12}$/.test(sym)) sym = '';
+  o.invoiceSymbol = sym;
+  return o;
+}
 
 export const OCR_USER = 'Đọc hóa đơn trong ảnh, trả về JSON theo đúng mẫu.';
 

@@ -72,7 +72,15 @@
       ${list.length > limit ? `<div style="padding:14px;text-align:center"><button class="btn" id="hMore">Xem thêm ${Math.min(100, list.length - limit)} đơn</button></div>` : ''}`;
     $$('#hTable tr[data-id]').forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
     $$('#hTable [data-sel]').forEach(c => c.onchange = () => { c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel); draw(); });
-    const all = $('#hAll'); if (all) all.onchange = () => { rows.filter(s => s.status === 'paid').forEach(s => all.checked ? selected.add(s.id) : selected.delete(s.id)); draw(); };
+    // Ô "chọn tất cả": tick khi mọi đơn chọn được đang hiện đều đã chọn, gạch ngang khi mới chọn một phần; bấm lại thì bỏ chọn hết
+    const all = $('#hAll'), ok = rows.filter(s => s.status === 'paid'), on = ok.filter(s => selected.has(s.id)).length;
+    if (all) {
+      all.checked = !!ok.length && on === ok.length;
+      all.indeterminate = on > 0 && on < ok.length;
+      all.disabled = !ok.length;
+      all.title = all.checked ? 'Bỏ chọn tất cả' : 'Chọn tất cả đơn đang hiện';
+      all.onchange = () => { const pick = on < ok.length; ok.forEach(s => pick ? selected.add(s.id) : selected.delete(s.id)); draw(); };
+    }
     const more = $('#hMore'); if (more) more.onclick = () => { limit += 100; draw(); };
   }
 
@@ -89,7 +97,7 @@
     const s = S().sales.find(x => x.id === id);
     if (!s) return;
     const u = VM.store.currentUser();
-    const canCancel = s.status === 'paid' && (u.admin || (s.sellerId === u.id && VM.ymd(s.paidAt) === VM.ymd()));
+    const canCancel = s.status === 'paid' && (VM.store.can('cancel_any') || (s.sellerId === u.id && VM.ymd(s.paidAt) === VM.ymd()));
     VM.ui.modal({
       title: 'Đơn ' + s.code, sub: `${VM.fmtDT(s.paidAt)} · ${esc(s.sellerName)}`, ic: 'receipt', size: 'lg',
       body: `${s.status === 'cancelled' ? `<div class="alert bad" style="margin-bottom:12px">${icon('x', 's')}<span>Đơn đã hủy lúc ${VM.fmtDT(s.cancelledAt)} bởi ${esc(s.cancelledBy)}. Lý do: ${esc(s.cancelReason)}</span></div>` : ''}
@@ -134,7 +142,7 @@
     VM.store.log('Xuất Excel lịch sử bán', 'Bán lẻ', `${list.length} đơn`); VM.store.save('export');
   }
 
-  VM.ui.register({ id: 'history', title: 'Lịch sử bán', group: 'retail', icon: 'receipt', render, detail: true,
+  VM.ui.register({ id: 'history', title: 'Lịch sử bán', group: 'retail', icon: 'receipt', perm: 'pos', render, detail: true,
     badge: () => { const n = S().sales.filter(s => s.status === 'paid' && s.recon !== 'done').length; return { n, soft: true, title: n + ' đơn chưa nhập OH/SAP' }; } });
   VM.history = { exportSales: exportXls };
 })(window.VM);
