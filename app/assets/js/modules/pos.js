@@ -36,7 +36,7 @@
     const ai = S().settings.ai, mode = VM.ai.MODES[ai.stt] || VM.ai.MODES.off;
     top.innerHTML = `
       <button class="btn" id="addSpecial" title="Thêm hàng chưa có trong danh mục vào đơn">${icon('plus')}<span class="label">Thêm hàng mới</span></button>
-      <button class="btn hide-m" id="posXls" title="Xuất Excel các đơn bán trong ngày">${icon('download')}<span class="label">Báo cáo trong ngày</span></button>
+      <button class="btn" id="posXls" title="Xuất Excel đơn bán theo ngày / tuần / tháng / khoảng thời gian / tất cả">${icon('download')}<span class="label">Báo cáo bán hàng</span></button>
       <button class="btn" id="newOrderBtn" title="Đơn mới (F9)">${icon('cart')}<span class="label">Đơn mới</span> <span class="kbd hide-m">F9</span></button>`;
     view.innerHTML = `
       <div class="pos">
@@ -84,11 +84,7 @@
       } else if (e.key === 'Escape' && (si.value || voicePending)) { e.preventDefault(); clearSearch(); }
     });
     $('#newOrderBtn').onclick = newOrder;
-    $('#posXls').onclick = () => {
-      const today = VM.ymd(), list = S().sales.filter(s => VM.ymd(s.paidAt || s.createdAt) === today);
-      if (!list.length) { VM.ui.toast('Hôm nay chưa có đơn bán nào', 'warn'); return; }
-      VM.history.exportSales(list, 'vinmec_bao_cao_ban_hang_trong_ngay');
-    };
+    $('#posXls').onclick = () => VM.history.openExport(false);
     $('#micBtn').onclick = toggleVoice;
     $('#micTip').onclick = openVoiceTips;
     $('#addSpecial').onclick = openSpecial;
@@ -595,6 +591,6 @@
       { el: '.cart', title: 'Giỏ hàng', text: 'Mỗi mặt hàng một dòng: đổi ĐVT, tăng/giảm số lượng ngay trên dòng. Đơn giá lấy theo Danh mục, không sửa tại quầy. Giỏ đang dở được giữ lại khi đổi ca.' },
       { el: '.pay-btns', title: 'Thanh toán', text: '<kbd>F4</kbd> chuyển khoản QR · <kbd>F8</kbd> tiền mặt. Sau khi thanh toán có thể in phiếu.' },
       { el: '#detailBtn', title: 'Hiển thị tất cả', text: 'Mặc định chỉ hiện thông tin cần thiết. Bấm để xem thêm mã hàng, lô, HSD, tồn kho, mã đơn… bấm lại để thu gọn.' },
-      { el: '#newOrderBtn', title: 'Đơn mới, thêm hàng mới, báo cáo', text: '<kbd>F9</kbd> mở đơn mới. “Thêm hàng mới” để bán mặt hàng chưa có trong danh mục; “Báo cáo trong ngày” xuất Excel các đơn bán hôm nay.' },
+      { el: '#newOrderBtn', title: 'Đơn mới, thêm hàng mới, báo cáo', text: '<kbd>F9</kbd> mở đơn mới. “Thêm hàng mới” để bán mặt hàng chưa có trong danh mục; “Báo cáo bán hàng” xuất Excel đơn bán theo ngày, tuần, tháng, khoảng thời gian hoặc tất cả.' },
     ] });
 })(window.VM);

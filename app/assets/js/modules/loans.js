@@ -53,7 +53,7 @@
     if (TABS.includes(arg)) f.tab = arg;
     top.innerHTML = `<button class="btn" id="lStats" title="Thuốc vay thường xuyên theo ngày / tuần / tháng, dự báo nhu cầu">${icon('trend')}<span class="label">Thống kê</span></button>
       <button class="btn hide-m" id="lPrint">${icon('printer')}<span class="label">In sổ</span></button>
-      <button class="btn hide-m" id="lXls">${icon('download')}<span class="label">Xuất Excel</span></button>
+      <button class="btn" id="lXls">${icon('download')}<span class="label">Xuất Excel</span></button>
       <button class="btn primary" id="lSap" title="Xuất danh sách cần điều chuyển theo cột của tool điều chuyển nội viện">${icon('sheet')}<span class="label">File điều chuyển SAP</span></button>`;
     const d = draftLoad();
     view.innerHTML = `<div class="loan-top">
@@ -77,7 +77,7 @@
     $('#lNew').onclick = () => VM.ui.go('loans/new');
     $('#lQ').oninput = VM.debounce(() => { f.q = $('#lQ').value; draw(); }, 150);
     $('#lSap').onclick = () => exportTransfer();
-    $('#lXls').onclick = exportXls;
+    $('#lXls').onclick = openExport;
     $('#lPrint').onclick = printBook;
     $('#lStats').onclick = () => VM.ui.go('loanstats');
     draw();
@@ -874,15 +874,29 @@
     });
   }
 
-  function exportXls() {
-    const vs = filtered(), list = vs.flatMap(v => v.lines);
+  // Hộp chọn thời gian (theo ngày tạo mã vay): Ngày / Tuần / Tháng / Khoảng thời gian / Tất cả; tùy chọn chỉ lấy theo tab + chiều vay + ô tìm đang xem
+  const TAB_L = { open: 'Chưa gạch', overdue: 'Quá hạn', pending: 'Chờ xác nhận', settled: 'Đã gạch', cancelled: 'Đã hủy', all: 'Tất cả trạng thái' };
+  function openExport() {
+    const byTime = (a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+    VM.ui.exportRange({
+      key: 'loans', title: 'Xuất Excel sổ vay thuốc', unit: 'mã vay',
+      sub: 'Chọn thời gian theo ngày tạo mã vay. File gồm Mã vay, Sổ vay thuốc (mỗi thuốc 1 dòng) và Lịch sử gạch sổ.',
+      items: view => (view ? filtered() : VM.store.loanVouchers()).slice().sort(byTime),
+      dateOf: v => v.createdAt,
+      viewLabel: [TAB_L[f.tab], f.store && dirLabel(), f.q.trim() && `tìm “${f.q.trim()}”`].filter(Boolean).join(' · '),
+      summary: list => { const n = VM.sum(list, v => v.lines.length), op = list.filter(vOpen).length; return `<b>${num(n)}</b> thuốc${op ? ` · ${op} mã vay chưa gạch` : ''}`; },
+      onExport: (list, r) => exportXls(list, r),
+    });
+  }
+  function exportXls(vs, r) {
+    const list = vs.flatMap(v => v.lines);
     VM.xlsx.exportXlsx({
       'Mã vay': [['Mã vay', 'Ngày giờ', 'Số thuốc', 'Bên cho vay', 'Bên vay', 'Người vay', 'Người cho vay', 'Trạng thái', 'Đã gạch (thuốc)', 'Gạch sổ lần cuối lúc', 'Người gạch sổ'],
         ...vs.map(v => { const act = v.lines.filter(l => !l.cancelled), r = lastReturn(act); return [{ text: v.code }, VM.fmtDT(v.createdAt), v.lines.length, { text: v.from }, { text: v.to }, v.borrower, v.lender, ST[v.status].label, `${act.filter(l => status(l) === 'settled').length}/${act.length}`, r ? VM.fmtDT(r.at) : '', r ? r.by || '' : '']; })],
       'Sổ vay thuốc': [['Mã vay', 'STT', 'Ngày giờ', 'Thuốc', 'Mã hàng', 'Mã SAP', 'ĐVT', 'Số lượng', 'Đã gạch', 'Còn lại', 'Bên cho vay', 'Bên vay', 'Người vay', 'Người cho vay', 'Lô', 'Hạn dùng', 'Xác nhận bởi', 'Xác nhận lúc', 'Trạng thái', 'Xuất file điều chuyển lúc', 'Số CT SAP', 'Ghi chú'],
         ...list.map(l => [group(l), l.line || 1, VM.fmtDT(l.createdAt), l.name, l.itemCode, l.sap, l.unit, l.qty, l.qty - remaining(l), remaining(l), l.from, l.to, l.borrower, l.lender, l.lot, VM.fmtDate(l.expiry), l.confirmedBy, VM.fmtDT(l.confirmedAt), ST[status(l)].label, l.sapExport ? VM.fmtDT(l.sapExport.at) : '', (l.returns || []).map(r => r.ref).filter(Boolean).join(', '), l.note])],
       'Lịch sử gạch sổ': [['Mã vay', 'Thuốc', 'Thời gian', 'Số lượng', 'Số CT SAP', 'Người thực hiện', 'Ghi chú'], ...list.flatMap(l => (l.returns || []).map(r => [group(l), l.name, VM.fmtDT(r.at), r.qty, r.ref, r.by, r.note]))],
-    }, `so_vay_thuoc_${f.store ? f.store + '_' : ''}${VM.fileStamp()}.xlsx`);
+    }, `so_vay_thuoc_${r ? r.tag + '_' : ''}${VM.fileStamp()}.xlsx`);
   }
   function printBook() {
     const vs = filtered().slice().reverse();

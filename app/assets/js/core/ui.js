@@ -395,6 +395,88 @@
     });
   }
 
+  // ---------- Xuất Excel theo thời gian (dùng chung: Bán hàng / Lịch sử bán, Sổ vay, Sổ hóa đơn) ----------
+  // exportRange({ key, title, sub, unit: 'đơn', items(onlyView) => [], dateOf(x) => 'yyyy-mm-dd' hoặc ISO,
+  //   viewLabel /* có thì hiện ô "Chỉ lấy theo bộ lọc đang xem" */, summary(list) => HTML, onExport(list, range) })
+  // range = { mode: day|week|month|range|all, from, to (rỗng = không giới hạn), label, tag (đặt tên file) }. Lựa chọn lưu ở vmhub.xlsRange theo key.
+  const RANGE_LS = 'vmhub.xlsRange';
+  const RANGE_MODES = [['day', 'Ngày'], ['week', 'Tuần'], ['month', 'Tháng'], ['range', 'Khoảng thời gian'], ['all', 'Tất cả']];
+  const addDays = (d, k) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + k); return VM.ymd(x); };
+  const addMonths = (d, k) => { const x = new Date(d + 'T00:00:00'); x.setDate(1); x.setMonth(x.getMonth() + k); return VM.ymd(x); };
+  function rangeOf(o) {
+    const d = o.day;
+    if (o.mode === 'day') return { mode: 'day', from: d, to: d, label: 'Ngày ' + VM.fmtDate(d), tag: 'ngay_' + d };
+    if (o.mode === 'week') {
+      const from = addDays(d, -((new Date(d + 'T00:00:00').getDay() + 6) % 7)), to = addDays(from, 6); // tuần bắt đầu thứ Hai
+      return { mode: 'week', from, to, label: `Tuần ${VM.fmtDate(from).slice(0, 5)} – ${VM.fmtDate(to)}`, tag: `tuan_${from}_${to}` };
+    }
+    if (o.mode === 'month') {
+      const m = d.slice(0, 7), to = VM.ymd(new Date(+d.slice(0, 4), +d.slice(5, 7), 0));
+      return { mode: 'month', from: m + '-01', to, label: `Tháng ${d.slice(5, 7)}/${d.slice(0, 4)}`, tag: 'thang_' + m };
+    }
+    if (o.mode === 'range') {
+      let from = o.from || '', to = o.to || '';
+      if (from && to && from > to) [from, to] = [to, from];
+      if (from || to) return { mode: 'range', from, to, label: from && to ? `Từ ${VM.fmtDate(from)} đến ${VM.fmtDate(to)}` : from ? `Từ ${VM.fmtDate(from)} đến nay` : `Đến ${VM.fmtDate(to)}`, tag: [from && 'tu_' + from, to && 'den_' + to].filter(Boolean).join('_') };
+    }
+    return { mode: 'all', from: '', to: '', label: 'Tất cả thời gian', tag: 'tat_ca' };
+  }
+  function exportRange(opts) {
+    const unit = opts.unit || 'dòng', today = VM.ymd();
+    let saved = {};
+    try { saved = (JSON.parse(localStorage.getItem(RANGE_LS) || '{}') || {})[opts.key] || {}; } catch (_) { }
+    const o = { mode: RANGE_MODES.some(m => m[0] === saved.mode) ? saved.mode : 'day', day: today, from: saved.from || addDays(today, -6), to: saved.to || today, view: !!saved.view && !!opts.viewLabel };
+    const keep = () => { try { const all = JSON.parse(localStorage.getItem(RANGE_LS) || '{}') || {}; all[opts.key] = { mode: o.mode, from: o.from, to: o.to, view: o.view }; localStorage.setItem(RANGE_LS, JSON.stringify(all)); } catch (_) { } };
+    const dayOf = x => { const v = opts.dateOf(x); if (!v) return ''; return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : VM.ymd(v); };
+    const pick = r => opts.items(o.view).filter(x => { if (r.mode === 'all') return true; const d = dayOf(x); return !!d && (!r.from || d >= r.from) && (!r.to || d <= r.to); });
+    const NOW = { day: 'Hôm nay', week: 'Tuần này', month: 'Tháng này' };
+    let cur = [], r = rangeOf(o);
+    modal({
+      title: opts.title || 'Xuất Excel', ic: 'download', size: 'lg', sub: opts.sub || 'Chọn khoảng thời gian cần xuất',
+      body: `<div class="seg xr-modes" id="xrMode" role="group" aria-label="Xuất theo">${RANGE_MODES.map(([k, l]) => `<button type="button" data-v="${k}">${l}</button>`).join('')}</div>
+        <div class="qd-bar xr-pick" id="xrPick"></div>
+        ${opts.viewLabel ? `<label class="check xr-view"><input type="checkbox" id="xrView"><span>Chỉ lấy theo bộ lọc đang xem: <b>${esc(opts.viewLabel)}</b></span></label>` : ''}
+        <div class="qd-sum" id="xrSum"></div>`,
+      foot: `<button class="btn" data-x>Đóng</button><button class="btn primary" id="xrGo" autofocus>${icon('download', 's')} <span id="xrGoL">Xuất Excel</span></button>`,
+      onMount(el, close) {
+        const q = s => el.querySelector(s);
+        const paint = () => {
+          r = rangeOf(o); cur = pick(r);
+          el.querySelectorAll('#xrMode [data-v]').forEach(b => { b.classList.toggle('active', b.dataset.v === o.mode); b.setAttribute('aria-pressed', b.dataset.v === o.mode); });
+          const extra = cur.length && opts.summary ? opts.summary(cur) : '';
+          q('#xrSum').innerHTML = `<span>${icon('calendar', 's')} <b>${esc(r.label)}</b></span><span><b>${VM.num(cur.length)}</b> ${esc(unit)}${extra ? ' · ' + extra : ''}</span>`;
+          q('#xrGoL').textContent = cur.length ? `Xuất Excel ${VM.num(cur.length)} ${unit}` : `Không có ${unit} nào`;
+          q('#xrGo').disabled = !cur.length;
+        };
+        const drawPick = () => {
+          const p = q('#xrPick');
+          if (o.mode === 'all') p.innerHTML = `<span class="muted">Mọi ${esc(unit)} từ trước đến nay</span>`;
+          else if (o.mode === 'range') p.innerHTML = `<label class="xr-f">Từ ngày <input class="input" type="date" id="xrFrom" value="${o.from}"></label>
+            <label class="xr-f">Đến ngày <input class="input" type="date" id="xrTo" value="${o.to}"></label>
+            <button type="button" class="btn sm ghost" data-last="6">7 ngày qua</button><button type="button" class="btn sm ghost" data-last="29">30 ngày qua</button>`;
+          else p.innerHTML = `<div class="qd-day"><button type="button" class="btn icon" id="xrPrev" aria-label="Trước">${icon('chevl')}</button>
+              <input class="input" type="${o.mode === 'month' ? 'month' : 'date'}" id="xrDay" value="${o.mode === 'month' ? o.day.slice(0, 7) : o.day}" aria-label="${o.mode === 'month' ? 'Tháng' : o.mode === 'week' ? 'Một ngày trong tuần' : 'Ngày'}">
+              <button type="button" class="btn icon" id="xrNext" aria-label="Sau">${icon('chevr')}</button>
+              <button type="button" class="btn sm ghost" id="xrNow">${NOW[o.mode]}</button></div>
+              ${o.mode === 'week' ? '<span class="muted small">Chọn một ngày bất kỳ trong tuần (thứ Hai → Chủ nhật)</span>' : ''}`;
+          const step = k => { o.day = o.mode === 'month' ? addMonths(o.day, k) : addDays(o.day, o.mode === 'week' ? 7 * k : k); drawPick(); };
+          if (q('#xrPrev')) { q('#xrPrev').onclick = () => step(-1); q('#xrNext').onclick = () => step(1); q('#xrNow').onclick = () => { o.day = today; drawPick(); }; }
+          const day = q('#xrDay');
+          if (day) day.onchange = () => { const v = day.value; if (/^\d{4}-\d{2}$/.test(v)) o.day = v + '-01'; else if (/^\d{4}-\d{2}-\d{2}$/.test(v)) o.day = v; paint(); };
+          const fr = q('#xrFrom'), to = q('#xrTo');
+          if (fr) { fr.onchange = () => { o.from = fr.value; paint(); }; to.onchange = () => { o.to = to.value; paint(); }; }
+          p.querySelectorAll('[data-last]').forEach(b => b.onclick = () => { o.from = addDays(today, -b.dataset.last); o.to = today; drawPick(); });
+          paint();
+        };
+        el.querySelectorAll('#xrMode [data-v]').forEach(b => b.onclick = () => { o.mode = b.dataset.v; drawPick(); });
+        const v = q('#xrView'); if (v) { v.checked = o.view; v.onchange = () => { o.view = v.checked; paint(); }; }
+        q('[data-x]').onclick = () => close();
+        q('#xrGo').onclick = () => { if (!cur.length) return; keep(); close(); opts.onExport(cur, r); };
+        drawPick();
+      },
+    });
+  }
+
   /** Read all [name] fields of a container into an object */
   function formData(root) {
     const o = {};
@@ -402,5 +484,5 @@
     return o;
   }
 
-  VM.ui = { register, shell, route, go, rerender, teardown, renderNav, renderMe, renderBackupChip, renderSyncChip, toast, done, modal, confirm, print, pill, empty, staffOptions, storeOptions, formData, suggest, catBar, unitPick, bindUnitPick, UNITS, get current() { return current; }, modules, allowed, firstAllowed };
+  VM.ui = { register, shell, route, go, rerender, teardown, renderNav, renderMe, renderBackupChip, renderSyncChip, toast, done, modal, confirm, print, pill, empty, staffOptions, storeOptions, formData, suggest, catBar, unitPick, bindUnitPick, UNITS, exportRange, rangeOf, get current() { return current; }, modules, allowed, firstAllowed };
 })(window.VM);

@@ -157,8 +157,9 @@
       return true;
     });
     if (f.q.trim()) { const q = VM.normalize(f.q); l = l.filter(i => [i.supplier, i.sellerTax, i.invoiceNo, i.refNo, i.prNo, i.poNo, i.grNo, i.note, i.nvdReceiver, ...(i.lines || []).map(x => x.name + ' ' + x.code + ' ' + x.lot)].some(v => VM.normalize(v).includes(q))); }
-    return l.sort((a, b) => (b.receivedAt + b.createdAt).localeCompare(a.receivedAt + a.createdAt));
+    return l.sort(newestFirst);
   }
+  const newestFirst = (a, b) => String((b.receivedAt || '') + (b.createdAt || '')).localeCompare(String((a.receivedAt || '') + (a.createdAt || '')));
 
   function render(view, top, arg) {
     selected = new Set();
@@ -166,7 +167,7 @@
     if (['pending', 'no_invoice', 'received', 'handed', 'entered', 'all'].includes(arg)) f.tab = arg;
     top.innerHTML = `<button class="btn" id="iDay" title="Copy 3 trường quyết toán của mọi hóa đơn trong ngày (phím Q)">${icon('copy')}<span class="label">Quyết toán ngày</span></button>
       <button class="btn icon hide-m" id="iPrint" title="In sổ hóa đơn" aria-label="In sổ">${icon('printer')}</button>
-      <button class="btn icon hide-m" id="iXls" title="Xuất Excel sổ hóa đơn (sheet đầu: Quyết toán)" aria-label="Xuất Excel">${icon('download')}</button>
+      <button class="btn icon" id="iXls" title="Xuất Excel sổ hóa đơn (sheet đầu: Quyết toán)" aria-label="Xuất Excel">${icon('download')}</button>
       <button class="btn" id="iNew">${icon('edit')}<span class="label">Ghi tay</span> <span class="kbd hide-m">N</span></button>
       <button class="btn primary" id="iScan">${icon('scan')}<span class="label">Quét hóa đơn</span> <span class="kbd hide-m">S</span></button>`;
     const sups = [...new Set([...S().settings.suppliers, ...S().invoices.map(i => i.supplier)].filter(Boolean))].sort();
@@ -188,7 +189,7 @@
     $('#iTo').onchange = e => { f.to = e.target.value; draw(); };
     $('#iNew').onclick = () => openEditor();
     $('#iScan').onclick = openScan;
-    $('#iXls').onclick = exportXls;
+    $('#iXls').onclick = openExport;
     $('#iPrint').onclick = () => printBook(filtered());
     $('#iDay').onclick = () => openDayCopy();
     const key = e => { if ((e.key === 'q' || e.key === 'Q') && !e.ctrlKey && !e.metaKey && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !$('#modalRoot').children.length) { e.preventDefault(); openDayCopy(); return; } if (e.key === 's' && !e.ctrlKey && !e.metaKey && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !$('#modalRoot').children.length) { e.preventDefault(); openScan(); return; } if (e.key === 'n' && !e.ctrlKey && !e.metaKey && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !$('#modalRoot').children.length) { e.preventDefault(); openEditor(); } };
@@ -681,15 +682,27 @@
       <table><thead><tr><th>STT</th><th>Ngày về</th><th>Sổ</th><th>Nhà cung cấp</th><th>Số HĐ</th><th>Số MH</th><th>Tổng tiền</th><th>Người nhận</th><th>NVD nhận</th><th>Trạng thái</th></tr></thead><tbody>
       ${list.map((i, k) => `<tr><td>${k + 1}</td><td>${VM.fmtDate(i.receivedAt)}</td><td>${i.book}</td><td>${esc(i.supplier)}</td><td>${esc(i.invoiceNo || '—')}</td><td>${i.itemCount || ''}</td><td style="text-align:right">${num(i.total)}</td><td>${esc(i.receivedBy || '')}</td><td>${esc(i.nvdReceiver || '')}<br><small>${VM.fmtDT(i.nvdAt)}</small></td><td>${IS[i.status].label}</td></tr>`).join('')}</tbody></table>`);
   }
-  function exportXls() {
-    const list = filtered();
+  // Hộp chọn thời gian (theo ngày hàng về): Ngày / Tuần / Tháng / Khoảng thời gian / Tất cả; tùy chọn chỉ lấy theo tab / sổ / NCC / ô tìm đang xem
+  const TAB_L = { pending: 'Chưa xong', no_invoice: 'Chưa có HĐ', received: 'Đã nhận HĐ', handed: 'Đã bàn giao', entered: 'Đã nhập', all: 'Tất cả trạng thái' };
+  function openExport() {
+    VM.ui.exportRange({
+      key: 'invoices', title: 'Xuất Excel sổ hóa đơn', unit: 'hóa đơn',
+      sub: 'Chọn thời gian theo ngày hàng về. File gồm Quyết toán, Sổ hóa đơn và Chi tiết dòng hàng.',
+      items: view => view ? filtered() : S().invoices.slice().sort(newestFirst),
+      dateOf: i => i.receivedAt || i.createdAt,
+      viewLabel: [TAB_L[f.tab], f.book && BOOK[f.book], f.sup, (f.from || f.to) && `hàng về ${f.from ? VM.fmtDate(f.from) : '…'} – ${f.to ? VM.fmtDate(f.to) : '…'}`, f.q.trim() && `tìm “${f.q.trim()}”`].filter(Boolean).join(' · '),
+      summary: list => `tổng tiền <b>${money(VM.sum(list.filter(i => i.status !== 'cancelled'), i => i.total))}</b>`,
+      onExport: (list, r) => exportXls(list, r),
+    });
+  }
+  function exportXls(list = filtered(), r) {
     VM.xlsx.exportXlsx({
       'Quyết toán': [[...QT_LABELS, 'Nhà cung cấp', 'Mã số thuế', 'Sổ', 'Tổng tiền'], ...list.filter(i => i.status !== 'cancelled').map(i => { const v = qtVals(i); return [v[0], v[1] === '' ? '' : v[1], v[2], i.supplier, i.sellerTax || '', i.book, i.total || '']; })],
       'Sổ hóa đơn': [['Sổ', 'Ngày hàng về', 'Nhà cung cấp', 'Mã số thuế', 'Ký hiệu HĐ', 'Số HĐ', 'Ngày HĐ', 'Mã tra cứu', 'Số PR', 'Số PO', 'Số mặt hàng', 'SL hàng tổng đã về', 'Tiền hàng', 'Thuế GTGT', 'Tổng tiền', 'Người nhận hàng', 'Nhà thuốc nhận', 'NVD nhận', 'Thời gian bàn giao', 'Số CT nhập', 'Trạng thái', 'Ghi chú'],
         ...list.map(i => [BOOK[i.book], VM.fmtDate(i.receivedAt), i.supplier, i.sellerTax || '', i.invoiceSymbol || '', i.invoiceNo, VM.fmtDate(i.invoiceDate), i.refNo, i.prNo, i.poNo, i.itemCount, invQty(i) || '', i.subtotal, i.tax, i.total, i.receivedBy, i.pharmacyReceiver, i.nvdReceiver, VM.fmtDT(i.nvdAt), i.grNo || '', IS[i.status].label, i.note])],
       'Chi tiết dòng hàng': [['Nhà cung cấp', 'Số HĐ', 'Mã hàng', 'Tên hàng', 'Số lô', 'Hạn dùng', 'ĐVT', 'Số lượng', 'Đơn giá', 'CK %', 'Thuế suất %', 'Thành tiền'],
         ...list.flatMap(i => (i.lines || []).map(l => [i.supplier, i.invoiceNo, l.code, l.name, l.lot, VM.fmtDate(l.expiry), l.unit, l.qty, l.price, l.discount, l.taxRate, l.amount]))],
-    }, `so_hoa_don_${VM.fileStamp()}.xlsx`);
+    }, `so_hoa_don_${r ? r.tag + '_' : ''}${VM.fileStamp()}.xlsx`);
   }
 
   // ---------- Quét hóa đơn: ưu tiên XML hóa đơn điện tử (chính xác 100%), sau đó mới OCR ảnh ----------

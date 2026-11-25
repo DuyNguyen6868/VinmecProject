@@ -961,6 +961,14 @@ tr.flash,.nl-row.flash{animation:flash 1.6s ease}
 .qd-sum b{color:var(--ink);font-size:16px}
 .qd-cap{display:flex;align-items:center;gap:6px;margin-bottom:6px}
 .qd-prev{max-height:340px;overflow:auto}
+/* Hộp xuất Excel theo thời gian (VM.ui.exportRange) */
+.xr-modes{margin-bottom:14px}
+.xr-pick{min-height:var(--tap)}
+.xr-f{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--ink-2)}
+.xr-f .input{width:auto}
+.xr-view{margin-bottom:10px}
+.xr-view span{line-height:1.45}
+.qd-sum svg{vertical-align:-2px}
 .qd-grid{border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .qd-grid td{border:1px solid var(--line-2);padding:8px 12px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .qd-grid td.qd-h{background:#f1f5f7;font-weight:700;font-family:inherit}
@@ -1073,6 +1081,9 @@ tr.flash,.nl-row.flash{animation:flash 1.6s ease}
   .st-filter .toolbar{gap:10px}
   .st-n{width:100%}.st-n .select{flex:1}
   .qd-bar .seg,.st-filter .seg{width:100%;flex-wrap:nowrap}.qd-bar .seg button,.st-filter .seg button{flex:1;padding:0 8px;justify-content:center}
+  .xr-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}.xr-modes button{justify-content:center;padding:0 6px}
+  .xr-f{width:100%}.xr-f .input{flex:1;min-width:0}
+  .xr-pick .qd-day{width:100%}.xr-pick .qd-day .input{flex:1;min-width:0}
   .st-legend{flex-direction:column}
 }
 

@@ -40,7 +40,7 @@
     const bind = (id, k) => { const el = $(id); el.oninput = el.onchange = VM.debounce(() => { f[k] = el.value; limit = 100; draw(); }, 150); };
     bind('#hQ', 'q'); bind('#hFrom', 'from'); bind('#hTo', 'to'); bind('#hSeller', 'seller'); bind('#hPay', 'pay'); bind('#hRecon', 'recon'); bind('#hStatus', 'status');
     $$('#hQuick [data-d]').forEach(b => b.onclick = () => { const d = new Date(); d.setDate(d.getDate() - +b.dataset.d); f.from = VM.ymd(d); f.to = VM.ymd(); $('#hFrom').value = f.from; $('#hTo').value = f.to; draw(); });
-    $('#xlsBtn').onclick = () => exportXls();
+    $('#xlsBtn').onclick = () => openExport(true);
     $('#reconBtn').onclick = () => markRecon([...selected]);
     draw();
   }
@@ -142,7 +142,28 @@
     VM.store.log('Xuất Excel lịch sử bán', 'Bán lẻ', `${list.length} đơn`); VM.store.save('export');
   }
 
+  // Hộp chọn thời gian trước khi xuất: Ngày / Tuần / Tháng / Khoảng thời gian / Tất cả (theo thời điểm thanh toán).
+  // fromHistory: có ô "Chỉ lấy theo bộ lọc đang xem" (màn Lịch sử bán); từ màn Bán hàng thì lấy mọi đơn.
+  function viewLabel() {
+    const st = { paid: 'Đơn hoàn tất', cancelled: 'Đơn đã hủy', '': 'Tất cả đơn' }[f.status];
+    const seller = f.seller && (S().staff.find(s => s.id === f.seller) || {}).name;
+    return [st, f.q.trim() && `tìm “${f.q.trim()}”`, (f.from || f.to) && `ngày ${f.from ? VM.fmtDate(f.from) : '…'} – ${f.to ? VM.fmtDate(f.to) : '…'}`, seller,
+      f.pay && (f.pay === 'qr' ? 'QR' : 'Tiền mặt'), f.recon && (f.recon === 'done' ? 'Đã nhập OH/SAP' : 'Chưa nhập OH/SAP')].filter(Boolean).join(' · ');
+  }
+  function openExport(fromHistory) {
+    const byTime = (a, b) => (a.paidAt || a.createdAt || '').localeCompare(b.paidAt || b.createdAt || '');
+    VM.ui.exportRange({
+      key: 'sales', title: 'Xuất Excel đơn bán', unit: 'đơn',
+      sub: 'Chọn thời gian theo ngày thanh toán. File gồm Tổng hợp đơn, Chi tiết mặt hàng và Chờ nhập OH-SAP (gồm cả đơn đã hủy, có cột trạng thái).',
+      items: view => (view ? filtered() : S().sales.slice()).sort(byTime),
+      dateOf: s => s.paidAt || s.createdAt,
+      viewLabel: fromHistory ? viewLabel() : '',
+      summary: list => { const paid = list.filter(s => s.status === 'paid'); return `doanh thu <b>${money(VM.sum(paid, s => s.total))}</b>${paid.length < list.length ? ` · ${list.length - paid.length} đơn hủy` : ''}`; },
+      onExport: (list, r) => exportXls(list, 'vinmec_ban_hang_' + r.tag),
+    });
+  }
+
   VM.ui.register({ id: 'history', title: 'Lịch sử bán', group: 'retail', icon: 'receipt', perm: 'pos', render, detail: true,
     badge: () => { const n = S().sales.filter(s => s.status === 'paid' && s.recon !== 'done').length; return { n, soft: true, title: n + ' đơn chưa nhập OH/SAP' }; } });
-  VM.history = { exportSales: exportXls };
+  VM.history = { exportSales: exportXls, openExport };
 })(window.VM);

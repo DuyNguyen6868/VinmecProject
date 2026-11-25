@@ -294,6 +294,7 @@ VM.ui.register({ id, title, group: 'retail'|'loans'|'invoices'|'system', icon,
 | `vmhub.detail`             | Nút "Hiển thị tất cả": `1` hiện thông tin chi tiết (`.xd`), `0` / không có = tối giản (mặc định)             |
 | `vmhub.qtDay`              | Lựa chọn ở hộp Copy quyết toán trong ngày: `{by:'recv'                                                                     |
 | `vmhub.loanDir`            | Chiều vay đang lọc ở Sổ vay: `''` cả 2 chiều, `Y001` Nhà thuốc vay, `Y003` Kho nội trú vay |
+| `vmhub.xlsRange`           | Lựa chọn ở hộp Xuất Excel theo thời gian: `{sales / loans / invoices: {mode, from, to, view}}`, mode = day / week / month / range / all |
 | `vmhub.device`             | Mã ngẫu nhiên của trình duyệt này (`core/sync.js`), máy chủ dùng để biết mã vay / mã đơn trùng là do máy khác tạo |
 | `vmhub.sync`               | Trạng thái đồng bộ: `{epoch, fac, joined, cur:{r,c,i} /* con trỏ tải về */, h:{'coll/id': mã băm lần đồng bộ trước}, st:{productId: tồn lúc đồng bộ trước}, at}`. Xóa khóa này = lần sau nối lại từ đầu (gộp, không mất dữ liệu) |
 
@@ -417,9 +418,10 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
     - Nút Copy được focus sẵn: `Q` rồi `Enter` là xong. Dùng `VM.copyCells` nên số HĐ giữ số 0 đầu, ô ngày là ngày thật.
   - Excel sổ hóa đơn có sheet đầu tiên là `Quyết toán`.
 - **Xuất Excel ở mọi màn:**
-  - Bán hàng: đơn hôm nay, dùng chung `VM.history.exportSales`;
+  - **Chọn thời gian trước khi xuất** (25/11/2026) ở 3 nghiệp vụ: hộp dùng chung `VM.ui.exportRange({ key, title, sub, unit, items(onlyView), dateOf, viewLabel, summary, onExport(list, range) })` với 5 chế độ **Ngày / Tuần (thứ Hai → Chủ nhật) / Tháng / Khoảng thời gian / Tất cả**, nút ‹ › lùi / tiến, đếm trước số bản ghi + tổng (nút xuất khóa khi 0). Ô **"Chỉ lấy theo bộ lọc đang xem"** (tab / chiều vay / sổ / ô tìm…) – bỏ tick = mọi bản ghi mọi trạng thái trong khoảng. Tên file kèm khoảng (`range.tag`: `ngay_2026-11-25`, `tuan_…_…`, `thang_2026-11`, `tu_…_den_…`, `tat_ca`). Lựa chọn nhớ ở `vmhub.xlsRange` theo `key` (`sales` dùng chung cho Bán hàng + Lịch sử bán, `loans`, `invoices`). Mốc thời gian: đơn bán theo giờ thanh toán, sổ vay theo ngày tạo mã vay, hóa đơn theo ngày hàng về;
+  - Bán hàng: nút **Báo cáo bán hàng** (trước là "Báo cáo trong ngày"), mở hộp chọn thời gian (`VM.history.openExport(false)`), dùng chung `VM.history.exportSales`;
   - Lịch sử bán; Danh mục;
-  - Sổ vay: sổ + file điều chuyển; Thống kê vay thuốc (3 sheet);
+  - Sổ vay: sổ + file điều chuyển; Thống kê vay thuốc (3 sheet, có chọn kỳ riêng);
   - Sổ hóa đơn;
   - Tổng quan: chỉ số, doanh thu 30 ngày, bán chạy, tồn cần chú ý;
   - Sao lưu: toàn bộ dữ liệu + nhật ký;
@@ -437,13 +439,13 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
   - Ảnh QR lấy từ `img.vietqr.io`, nên cần Internet.
 - **Nhóm hàng** (`VM.store.CATEGORIES`): `otc` Thuốc OTC, `supp` Thực phẩm chức năng, `device` Vật tư y tế, `other` Khác. Mỗi nhóm có `label`, `short` (tag), `tab` (chữ trên tab), `icon`. `catOf(p)` trả nhóm của mặt hàng, nhóm lạ coi là `other`; `migrate()` cũng đổi nhóm không hợp lệ thành `other`.
 - **Ô chọn ĐVT** `VM.ui.unitPick(value, attrs, {label})` → `<select>` (Viên, Vỉ, Hộp, Gói, Chai, Lọ, Ống, Tuýp, Cái, Bộ, Túi + "Khác (tự gõ)…") kèm `<input ${attrs}>` ẩn giữ giá trị thật; chọn "Khác" thì hiện ô gõ. `modal()` tự gọi `bindUnitPick`, nội dung vẽ sau (VD dòng ĐVT mới) gọi `VM.ui.bindUnitPick(root)`. Dùng ở Thêm hàng mới (POS, mặc định Viên), hàng ngoài danh mục ở Sổ vay (mặc định Viên), form Danh mục (ĐVT nhỏ nhất + ĐVT lớn hơn).
-- **Thanh tiêu đề tự thu gọn** (`fitTop` trong `ui.js`, chạy khi đổi màn / đổi bề rộng / đổi nút): tiêu đề bị che thì lần lượt thêm `fit1` (nút phụ chỉ còn icon), `fit2` (ẩn chữ "Hiển thị tất cả", ẩn phím), `fit3` (mọi nút chỉ icon), `fit4` (tiêu đề xuống 2 dòng, nút hẹp hơn). Nút chỉ dùng ở máy bàn ẩn trên điện thoại bằng `hide-m`: Báo cáo trong ngày (POS), File mẫu / Nhập Excel (Danh mục), In sổ / Xuất Excel (Sổ vay), In / Excel (Sổ hóa đơn).
+- **Thanh tiêu đề tự thu gọn** (`fitTop` trong `ui.js`, chạy khi đổi màn / đổi bề rộng / đổi nút): tiêu đề bị che thì lần lượt thêm `fit1` (nút phụ chỉ còn icon), `fit2` (ẩn chữ "Hiển thị tất cả", ẩn phím), `fit3` (mọi nút chỉ icon), `fit4` (tiêu đề xuống 2 dòng, nút hẹp hơn). Nút chỉ dùng ở máy bàn ẩn trên điện thoại bằng `hide-m`: File mẫu / Nhập Excel (Danh mục), In sổ (Sổ vay), In (Sổ hóa đơn). Nút **xuất Excel** (Báo cáo bán hàng, Xuất Excel ở Lịch sử bán / Sổ vay / Sổ hóa đơn) hiện cả trên điện thoại (25/11/2026) – đừng gắn lại `hide-m`.
 - **Thanh phân loại** `VM.ui.catBar(el, { cat, counts(), onCat(k) })` → `{ set, refresh, cat }`: tab Tất cả / Thuốc / TPCN / Vật tư / Khác kèm số mặt hàng; bấm lại tab đang chọn thì về Tất cả. Ở Bán hàng: lọc danh sách hàng bên trái; ở Danh mục: lọc bảng. (Nút "Hay bán" đã bỏ theo yêu cầu khoa ngày 18/11/2026; `topProducts` vẫn còn trong store, dùng cho Tổng quan.)
 - **Chế độ tối giản / "Hiển thị tất cả":** mặc định chỉ hiện thông tin cần để làm việc. Phần tử có lớp `.xd` bị ẩn bằng `.app:not(.show-all) .xd{display:none!important}`; nút `#detailBtn` trên thanh tiêu đề (chỉ hiện ở màn khai báo `detail: true`: Bán hàng, Lịch sử bán, Danh mục, Sổ vay, Sổ hóa đơn) bật lớp `show-all` trên `#app`, lưu `vmhub.detail` và phát sự kiện `window` `vm-detail`. Khi viết màn mới: thông tin phụ (mã hàng, lô, HSD, PID, ngày tương đối, bộ lọc ít dùng…) gắn `.xd`, không gắn cho thứ cần để thao tác. Đã bỏ dòng chữ nhỏ (`crumb`) dưới tiêu đề ở mọi màn.
 - **Màn Bán hàng** (`modules/pos.js`), tiêu đề "V-Pharma Hub", chia đôi màn:
   - **trái** (`.pos-left`): thanh phân loại `#catBar`, ô `#posSearch` (chỉ ghi "Tìm kiếm") + nút micro, danh sách hàng `#posRes` (`.pr-i`: tag nhóm, tên, cảnh báo hết hàng / cận hạn, giá / ĐVT; mã hàng · tồn là `.xd`). Ô trống thì liệt kê cả nhóm (hàng còn bán trước, rồi theo `productFreq`). ↑ ↓ chọn dòng, Enter: thử `matchScan` trước (máy quét), không khớp thì thêm dòng đang tô; Esc xóa ô tìm;
   - **phải** (`aside.cart`, sticky): giỏ hàng `.crow` (tên + dòng nhỏ ĐVT / đơn giá, bước số lượng, thành tiền, xóa). **Đơn giá không sửa được** trong giỏ (bỏ 19/11/2026), giá lấy từ Danh mục; nháp cũ có giá đã sửa được đặt lại về giá danh mục khi mở, mục gập "Khách hàng / PID", tổng tiền, 2 nút QR (F4) / Tiền mặt (F8). Màn 1440×900 thấy ≥ 6–7 mặt hàng cùng tổng và nút thanh toán;
-  - nút trên cùng: **Thêm hàng mới** (hàng ngoài danh mục), **Báo cáo trong ngày** (Excel đơn hôm nay), **Đơn mới** (F9). ≤1024px giỏ xuống dưới danh sách.
+  - nút trên cùng: **Thêm hàng mới** (hàng ngoài danh mục), **Báo cáo bán hàng** (Excel đơn bán, chọn ngày / tuần / tháng / khoảng / tất cả), **Đơn mới** (F9). ≤1024px giỏ xuống dưới danh sách.
   - **Cảnh báo tồn thấp:** pill vàng `#lowBtn` "N tồn thấp" trên đầu giỏ (mặt hàng đang bán có `stock ≤ minStock`, kể cả hết hàng), ẩn khi N = 0, không chiếm chỗ dòng hàng. Bấm → hộp liệt kê Tồn / Tối thiểu → "Mở Danh mục" (`#/catalog/alert`). Cập nhật mỗi lần vẽ lại giỏ.
 - **Lịch sử bán:** bảng `.ht` chữ 12,5px, `table-layout:fixed`, mỗi ô 1 dòng; đơn nhiều mặt hàng thì mỗi mặt hàng 1 dòng trong ô "Mặt hàng" (`tên × SL đvt`). Đơn hôm nay chỉ hiện giờ, đơn cũ hiện `dd/mm giờ`; mã đơn rút gọn (`Q1-0006`, tooltip đủ mã). Cột Khách / PID, bộ lọc ngày / dược sĩ / hình thức / đối soát, tổng QR – tiền mặt là `.xd`. Mobile còn Mã đơn / Mặt hàng / Tổng tiền.
 - **Bảng Sổ hóa đơn không cuộn ngang** (`table-layout:fixed`, container query `@container it`): ≤1240px ẩn Bàn giao, ≤1080px ẩn Mặt hàng + nút thao tác chỉ còn icon, ≤900px ẩn Sổ, ≤720px ẩn Hàng về / Trạng thái và hiện dòng `.i-meta` (ngày · sổ · trạng thái) dưới tên NCC, ≤520px ẩn Tổng tiền (đưa vào `.i-meta`). Thanh "Đã chọn N" (`#iBulk`) nằm cạnh tab trạng thái, tự xuống dòng.
@@ -559,6 +561,12 @@ Mức cảnh báo của `backup.status()`:
   - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools. `api/sync` kiểm tra quyền theo **loại** bản ghi (đơn bán / sổ vay / hóa đơn / từng mục cài đặt) nhưng chưa kiểm tra từng thao tác bên trong (VD hủy đơn của người khác – `cancel_any` – vẫn chỉ chặn ở giao diện); máy chủ tin nội dung bản ghi do máy đã đăng nhập gửi lên.
 
 ## 8. Nhật ký thay đổi
+
+### 25/11/2026 – Xuất Excel theo ngày / tuần / tháng / khoảng thời gian / tất cả (nhánh `Duy`)
+
+- Trước đây nút Xuất Excel ở Bán hàng chỉ xuất đơn hôm nay, còn Lịch sử bán / Sổ vay / Sổ hóa đơn xuất đúng những gì đang lọc trên màn (Sổ vay mặc định tab "Chưa gạch" nên không xuất được cả tháng). Giờ cả 3 nghiệp vụ mở hộp chọn thời gian dùng chung `VM.ui.exportRange` (xem §4 "Xuất Excel ở mọi màn"). Nội dung các sheet không đổi.
+- **Xuất được trên điện thoại:** bỏ `hide-m` ở nút Báo cáo bán hàng (POS), Xuất Excel (Sổ vay), Excel (Sổ hóa đơn) – trước đây 3 nút này bị ẩn ≤767px nên điện thoại không xuất được. Hộp chọn thời gian trên điện thoại: 5 chế độ xếp lưới 3 cột, ô ngày / tháng / Từ – Đến giãn hết bề rộng. File tải về bằng `VM.download` (thẻ `a download` + blob), chạy trên Chrome Android và Safari iOS ≥ 13.
+- Kiểm tra: Chrome headless `file://` (phiên giả), 35/35 bước × 2 lần: 5 chế độ, ‹ › theo ngày / tuần / tháng, tuần thứ Hai → Chủ nhật, từ > đến tự đảo, 7 / 30 ngày qua, số đếm khớp đếm tay ở cả 3 nghiệp vụ, số dòng trong sheet khớp, tên file theo khoảng, ô "theo bộ lọc đang xem", nhớ lựa chọn, khoảng trống → nút khóa; không lỗi JS. Điện thoại (iframe 390px): 47/47 bước × 2 lần ở Bán hàng / Lịch sử bán / Sổ vay / Sổ hóa đơn – nút xuất thấy và bấm được, thanh tiêu đề + hộp không tràn ngang ở cả 5 chế độ, nút Xuất không bị khuất, tạo file .xlsx thật (zip hợp lệ), hộp đóng + báo "Đã xuất file Excel"; không lỗi JS.
 
 ### 25/11/2026 – Đồng bộ dữ liệu giữa các máy, chọn tất cả, lưu vết gạch sổ (nhánh `Duy`)
 
