@@ -110,12 +110,13 @@
   /** Mặt hàng chỉ có trên máy này, chưa có trong danh mục hệ thống (dữ liệu cũ / dữ liệu mẫu) */
   const localOnly = () => S().products.filter(p => !p.drugId);
 
-  // Tự đồng bộ: khi vào ca, mỗi 5 phút, khi quay lại tab sau ≥ 2 phút, khi có mạng lại
+  // Tự đồng bộ: khi vào ca, mỗi 5 phút, khi quay lại tab sau ≥ 2 phút, khi có mạng lại.
+  // Không ai thao tác 10 phút (VM.sync.asleep) thì thôi hỏi mỗi 5 phút; thao tác lại → core/sync.js gọi sync() nếu đã lâu.
   function start() {
     sync();
     if (started) return;
     started = true;
-    setInterval(() => { if (VM.store.currentUser()) sync(); }, EVERY);
+    setInterval(() => { if (VM.store.currentUser() && !(VM.sync && VM.sync.asleep())) sync(); }, EVERY);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastAt > 2 * 60e3 && VM.store.currentUser()) sync(); });
     window.addEventListener('online', () => { if (VM.store.currentUser()) sync(); });
   }

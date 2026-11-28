@@ -15,11 +15,15 @@
   const UNION = { loans: ['returns', 'edits'], invoices: ['history'] };
   const ORDER = ['products', 'settings', 'seq', 'sales', 'loans', 'settlements', 'invoices', 'audit'];
   const EVERY = 15e3, SOON = 1500, CHUNK = 300, CHUNK_BYTES = 1.8e6;
+  // Không ai thao tác (chuột, phím, chạm, cuộn, máy quét) quá IDLE → ngừng tự hỏi máy chủ, để Neon được "ngủ"
+  // (không tính giờ chạy) và Vercel bớt lượt gọi hàm. Thao tác lại → đồng bộ ngay. Thay đổi trên máy vẫn gửi lên như thường.
+  const IDLE = 10 * 60e3;
   const ID = /^[A-Za-z0-9_.:-]{1,120}$/;
   const S = () => VM.store.state;
   const ABORT = new Error('sync-abort');
 
   let leader = !(navigator.locks && navigator.locks.request), started = false, running = null, again = false, soonTimer = 0, warnedCounter = false;
+  let lastAct = Date.now(), sleeping = false;
   const info = { level: 'idle', at: 0, error: '', pending: 0, offline: false };
   const listeners = [];
   const emit = () => listeners.forEach(f => { try { f(info); } catch (e) { console.error(e); } });
@@ -364,16 +368,36 @@
     soonTimer = setTimeout(run, ms);
   }
 
+  // ---------- ngủ khi không thao tác ----------
+  const asleep = () => Date.now() - lastAct > IDLE;
+  function checkSleep() {
+    const s = asleep();
+    if (s !== sleeping) { sleeping = s; emit(); }
+    return s;
+  }
+  // Có thao tác: nếu đang ngủ thì dậy, tải dữ liệu máy khác vừa đổi + danh mục chung (nếu lâu chưa tải)
+  function activity() {
+    lastAct = Date.now();
+    if (!sleeping) return;
+    sleeping = false; emit();
+    soon(200);
+    if (VM.drugs && VM.store.currentUser() && Date.now() - VM.drugs.lastAt > 2 * 60e3) VM.drugs.sync();
+  }
+  let actT = 0;
+  const onAct = () => { const t = Date.now(); if (t - actT < 1000 && !sleeping) return; actT = t; activity(); };
+
   /** Bắt đầu sau khi vào ca (app.js enter) */
   function start() {
+    lastAct = Date.now(); sleeping = false;
     if (started) { soon(50); return; }
     started = true;
     device();
     VM.store.onChange(reason => { if (reason !== 'sync') soon(); });
-    setInterval(() => { if (leader && document.visibilityState === 'visible') run(); }, EVERY);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') soon(200); });
+    setInterval(() => { if (leader && document.visibilityState === 'visible' && !checkSleep()) run(); }, EVERY);
+    ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach(ev => window.addEventListener(ev, onAct, { capture: true, passive: true }));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { activity(); soon(200); } });
     window.addEventListener('online', () => soon(200));
-    window.addEventListener('focus', () => soon(400));
+    window.addEventListener('focus', () => { activity(); soon(400); });
     if (!leader) navigator.locks.request('vmhub-sync-leader', () => { leader = true; soon(50); return new Promise(() => { }); });
     soon(50);
   }
@@ -398,9 +422,10 @@
     if (info.level === 'busy') return { level: 'busy', title: 'Đang đồng bộ…', sub: t ? 'Lần trước ' + t : 'Lần đầu có thể mất vài giây' };
     if (info.level === 'warn') return { level: 'warn', title: 'Ngoại tuyến', sub: info.pending ? `${info.pending} thay đổi chờ gửi` : 'Có mạng lại sẽ tự đồng bộ' };
     if (info.level === 'bad') return { level: 'bad', title: 'Lỗi đồng bộ', sub: info.error };
+    if (sleeping) return { level: 'idle', title: 'Tạm nghỉ đồng bộ', sub: 'Không thao tác 10 phút · chạm để tiếp tục' + (t ? ' · lần trước ' + t : '') };
     if (info.level === 'ok') return { level: 'ok', title: 'Đã đồng bộ', sub: (t ? 'Lúc ' + t : '') + ' · các máy cùng cơ sở' };
     return at ? { level: 'ok', title: 'Đã đồng bộ', sub: 'Lúc ' + t } : { level: 'idle', title: 'Đồng bộ', sub: 'Đang chờ…' };
   }
 
-  VM.sync = { start, run, soon, flush, rejoin, status, onChange: f => listeners.push(f), device, _hash: H };
+  VM.sync = { start, run, soon, flush, rejoin, status, asleep: () => started && asleep(), IDLE, onChange: f => listeners.push(f), device, _hash: H };
 })(window.VM);
