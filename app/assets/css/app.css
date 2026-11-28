@@ -1214,7 +1214,7 @@ table.ct{table-layout:fixed;min-width:0}
 .ct.sel th.ct-sel,.ct.sel td.ct-sel{padding-left:16px;padding-right:4px}
 .ct.sel th.ct-code,.ct.sel td.ct-code{padding-left:8px}
 .ct-sel input{width:18px;height:18px;margin:0;vertical-align:middle;cursor:pointer;accent-color:var(--ac,var(--primary))}
-.ct tbody tr.picked td{background:var(--ac50,var(--primary-50))}
+.ct tbody tr.ct-on td{background:var(--ac50,var(--primary-50))}
 .ct-bulk{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 18px;border-bottom:1px solid var(--line-2);background:var(--surface-2)}
 .ct-bulk:empty{display:none}
 .ct-bulk>span{margin-right:4px}

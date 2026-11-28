@@ -191,7 +191,7 @@
         const tip = [p.name, p.strength, p.ingredient && 'Hoạt chất: ' + p.ingredient, p.sap && 'SAP ' + p.sap, p.gtin && 'Mã vạch ' + p.gtin, iss && iss.text].filter(Boolean).join(' · ');
         const stockHtml = out ? `<span class="qchip bad">${icon('x', 's')}Hết hàng</span>` : low ? `<span class="qchip warn">${icon('alert', 's')}${stockIn(p, u)}</span>` : `<b>${stockIn(p, u)}</b>`;
         const expHtml = expBad ? `<span class="qchip bad">${icon('x', 's')}${VM.fmtDate(p.expiry)}</span>` : expWarn ? `<span class="qchip warn">${icon('clock', 's')}${VM.fmtDate(p.expiry)}</span>` : VM.fmtDate(p.expiry);
-        return `<tr class="${!p.active ? 'off' : iss ? 'iss-' + iss.level : ''}${sel.has(p.id) ? ' picked' : ''}" data-id="${p.id}">
+        return `<tr class="${!p.active ? 'off' : iss ? 'iss-' + iss.level : ''}${sel.has(p.id) ? ' ct-on' : ''}" data-id="${p.id}">
           ${canSel ? `<td class="ct-sel"><input type="checkbox" data-sel="${p.id}" ${sel.has(p.id) ? 'checked' : ''} aria-label="Chọn ${esc(p.name)}"></td>` : ''}
           <td class="ct-code mono" title="${esc(p.sap ? 'Mã SAP ' + p.sap : '')}">${esc(p.code)}</td>
           <td class="ct-name" title="${esc(tip)}">${p.active ? '' : '<span class="tag mute">Ngừng bán</span>'}<b>${esc(p.name)}</b></td>
