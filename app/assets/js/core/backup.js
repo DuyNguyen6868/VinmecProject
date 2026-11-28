@@ -34,7 +34,7 @@
 
   // FNV-1a 32-bit checksum – detects truncated / edited files
   function checksum(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16).padStart(8, '0'); }
-  const counts = s => ({ products: s.products.length, sales: s.sales.length, loans: s.loans.length, invoices: s.invoices.length, audit: s.audit.length });
+  const counts = s => ({ products: s.products.length, sales: s.sales.length, loans: s.loans.length, invoices: s.invoices.length, settlements: (s.settlements || []).length, audit: s.audit.length });
 
   async function snapshot(reason = 'Tự động') {
     const s = VM.store.state;
@@ -88,7 +88,7 @@
     const okSum = obj.checksum ? checksum(JSON.stringify(data)) === obj.checksum : null;
     return { data, info: { exportedAt: obj.exportedAt || '', exportedBy: obj.exportedBy || '', counts: counts(migrateLike(data)), checksumOk: okSum } };
   }
-  const migrateLike = d => ({ products: d.products || [], sales: d.sales || [], loans: d.loans || [], invoices: d.invoices || [], audit: d.audit || [] });
+  const migrateLike = d => ({ products: d.products || [], sales: d.sales || [], loans: d.loans || [], invoices: d.invoices || [], settlements: d.settlements || [], audit: d.audit || [] });
 
   async function restore(data, label) {
     await snapshot('Trước khi khôi phục');

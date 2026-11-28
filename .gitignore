@@ -16,6 +16,13 @@ node_modules/
 vinmec-pharmacy-backup_*.json
 vinmec-pharmacy-snapshot_*.json
 *.xlsx
+# File quyết toán / danh mục / bảng giá thật của bệnh viện (đuôi nào cũng chặn)
+*.xls
+*.xlsm
+*.xlsb
+*.csv
+*.ods
+du-lieu-that/
 
 # Vercel: thư mục liên kết project + file biến môi trường (có thể chứa khóa OpenAI) – không bao giờ commit
 .vercel/

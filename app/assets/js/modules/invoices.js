@@ -13,17 +13,21 @@
   const me = () => (VM.store.currentUser() || {}).name || '';
   const histPush = (inv, action) => { inv.history = inv.history || []; inv.history.push({ at: VM.iso(), by: me(), action }); };
 
-  // ---------- Bước bắt buộc trước khi quét: hóa đơn thuộc sổ Ngoại trú hay Nội trú (không chọn sẵn) ----------
-  // Dược sĩ nhận hóa đơn phải kiểm tra lại hóa đơn là của OPD hay IPD trước khi quét / ghi. Phím 1 / 2.
-  const bookPickHtml = (id, cur) => `<div class="book-pick" id="${id}" role="radiogroup" aria-label="Sổ hóa đơn">
-      <button type="button" role="radio" data-b="OPD" class="${cur === 'OPD' ? 'active' : ''}" aria-checked="${cur === 'OPD'}" ${cur ? '' : 'autofocus'}><span class="kbd">1</span>${icon('cart', 's')}<span>Ngoại trú (OPD)<small>Nhà thuốc · khám ngoại trú</small></span><span class="bp-ck">${icon('checkc', 's')}</span></button>
-      <button type="button" role="radio" data-b="IPD" class="${cur === 'IPD' ? 'active' : ''}" aria-checked="${cur === 'IPD'}"><span class="kbd">2</span>${icon('package', 's')}<span>Nội trú (IPD)<small>Kho nội trú · bệnh nhân nằm viện</small></span><span class="bp-ck">${icon('checkc', 's')}</span></button>
-    </div>`;
-  /** Gắn sự kiện cho bookPickHtml: bấm hoặc phím 1 / 2 (khi không gõ trong ô nhập) → onPick('OPD'|'IPD'). Trả về set(b) để tô lại. */
-  function bindBookPick(root, id, onPick) {
-    const box = root.querySelector('#' + id); if (!box) return () => { };
-    const set = b => box.querySelectorAll('[data-b]').forEach(x => { x.classList.toggle('active', x.dataset.b === b); x.setAttribute('aria-checked', String(x.dataset.b === b)); });
-    const pick = b => { set(b); box.classList.remove('need'); onPick(b); };
+  // ---------- Sổ Ngoại trú / Nội trú theo FILE QUYẾT TOÁN (core/settle.js) ----------
+  // Góp ý của khoa 26/11/2026: không bắt chọn sổ trước khi quét nữa – sổ dựa vào file quyết toán (mỗi sổ một file / sheet).
+  // Không tìm thấy hóa đơn trong file thì dược sĩ chọn; dược sĩ vẫn chọn tay được (ghi đè, lưu bookSrc 'manual').
+  function qtHint() {
+    const q = VM.settle.summary();
+    return q.n ? `Sổ Ngoại trú / Nội trú <b>tự xác định theo file quyết toán</b> · ${q.opd} file Ngoại trú · ${q.ipd} file Nội trú`
+      : 'Chưa nhập file quyết toán – sau khi đọc hóa đơn, app sẽ hỏi sổ Ngoại trú / Nội trú';
+  }
+  const bookLine = i => i.bookSrc === 'qt' && i.qtRef ? `Sổ ${BOOK[i.book]} theo file quyết toán ${i.qtRef.file}${i.qtRef.sheet ? ' / ' + i.qtRef.sheet : ''}` : `Sổ ${BOOK[i.book]} – dược sĩ chọn`;
+  const BOOK_OPTS = [['', 'layers', 'Tự động', '0'], ['OPD', 'cart', 'Ngoại trú', '1'], ['IPD', 'package', 'Nội trú', '2']];
+  /** Ô chọn sổ ở hộp Quét hóa đơn / Quét hàng loạt: '' = tự động theo file quyết toán. Phím 0 / 1 / 2 khi hộp là lớp trên cùng. */
+  const bookSegHtml = (id, cur) => `<div class="seg sm book-seg" id="${id}" role="radiogroup" aria-label="Sổ hóa đơn">${BOOK_OPTS.map(([b, ic, l, k]) => `<button type="button" role="radio" data-b="${b}" class="${cur === b ? 'active' : ''}" aria-checked="${cur === b}" title="${b ? 'Ghi vào sổ ' + l + ', không theo file quyết toán' : 'Theo file quyết toán'} (phím ${k})">${icon(ic, 's')} ${l}</button>`).join('')}</div>`;
+  function bindBookSeg(root, id, onPick) {
+    const box = root.querySelector('#' + id); if (!box) return;
+    const pick = b => { box.querySelectorAll('[data-b]').forEach(x => { x.classList.toggle('active', x.dataset.b === b); x.setAttribute('aria-checked', String(x.dataset.b === b)); }); onPick(b); };
     box.querySelectorAll('[data-b]').forEach(x => x.onclick = () => pick(x.dataset.b));
     const onKey = e => {
       if (!box.isConnected) { document.removeEventListener('keydown', onKey); return; }
@@ -31,10 +35,10 @@
       // chỉ hộp đang nằm trên cùng nhận phím (tiêu điểm có thể còn ở nút trên trang phía sau vừa mở hộp này)
       const ovs = document.querySelectorAll('#modalRoot .overlay'), mine = (root.closest && root.closest('.overlay')) || root;
       if (ovs.length && ovs[ovs.length - 1] !== mine) return;
-      if (e.key === '1' || e.key === '2') { e.preventDefault(); e.stopPropagation(); pick(e.key === '1' ? 'OPD' : 'IPD'); }
+      const o = BOOK_OPTS.find(x => x[3] === e.key);
+      if (o) { e.preventDefault(); e.stopPropagation(); pick(o[0]); }
     };
     document.addEventListener('keydown', onKey);
-    return set;
   }
 
   // ---------- 3 trường nhập nhanh vào file quyết toán: Ngày hàng về / SL hàng tổng đã về / Số hóa đơn ----------
@@ -165,7 +169,8 @@
     selected = new Set();
     if (arg === 'overdue') f.tab = 'pending'; // liên kết cũ tới tab "Quá … ngày" đã bỏ
     if (['pending', 'no_invoice', 'received', 'handed', 'entered', 'all'].includes(arg)) f.tab = arg;
-    top.innerHTML = `<button class="btn" id="iDay" title="Copy 3 trường quyết toán của mọi hóa đơn trong ngày (phím Q)">${icon('copy')}<span class="label">Quyết toán ngày</span></button>
+    top.innerHTML = `<button class="btn" id="iQtf" title="File quyết toán Ngoại trú / Nội trú – app dựa vào đây để tự xếp hóa đơn vào đúng sổ"></button>
+      <button class="btn" id="iDay" title="Copy 3 trường quyết toán của mọi hóa đơn trong ngày (phím Q)">${icon('copy')}<span class="label">Quyết toán ngày</span></button>
       <button class="btn icon hide-m" id="iPrint" title="In sổ hóa đơn" aria-label="In sổ">${icon('printer')}</button>
       <button class="btn icon" id="iXls" title="Xuất Excel sổ hóa đơn (sheet đầu: Quyết toán)" aria-label="Xuất Excel">${icon('download')}</button>
       <button class="btn" id="iNew">${icon('edit')}<span class="label">Ghi tay</span> <span class="kbd hide-m">N</span></button>
@@ -192,6 +197,7 @@
     $('#iXls').onclick = openExport;
     $('#iPrint').onclick = () => printBook(filtered());
     $('#iDay').onclick = () => openDayCopy();
+    $('#iQtf').onclick = () => openSettle();
     const key = e => { if ((e.key === 'q' || e.key === 'Q') && !e.ctrlKey && !e.metaKey && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !$('#modalRoot').children.length) { e.preventDefault(); openDayCopy(); return; } if (e.key === 's' && !e.ctrlKey && !e.metaKey && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !$('#modalRoot').children.length) { e.preventDefault(); openScan(); return; } if (e.key === 'n' && !e.ctrlKey && !e.metaKey && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !$('#modalRoot').children.length) { e.preventDefault(); openEditor(); } };
     document.addEventListener('keydown', key);
     draw();
@@ -199,10 +205,21 @@
     if (arg === 'batch') setTimeout(openBatch, 30);
     if (arg === 'new') setTimeout(() => openEditor(), 30);
     if (arg === 'qt') setTimeout(() => openDayCopy(), 30);
+    if (arg === 'qtfile') setTimeout(() => openSettle(), 30);
     return () => document.removeEventListener('keydown', key);
   }
 
+  // Nút "File quyết toán": số sheet đã nhập; chưa nhập thì viền vàng nhắc
+  function paintQtf() {
+    const b = $('#iQtf'); if (!b) return;
+    const qs = VM.settle.summary();
+    b.classList.toggle('qt-need', !qs.n);
+    b.innerHTML = `${icon('layers')}<span class="label">File quyết toán</span>${qs.n ? `<span class="cnt">${qs.n}</span>` : ''}`;
+  }
+  const openSettle = () => VM.settle.open(paintQtf);
+
   function draw() {
+    paintQtf();
     const all = S().invoices;
     const c = st => all.filter(i => i.status === st).length;
     const monthTotal = VM.sum(all.filter(i => i.status !== 'cancelled' && (i.receivedAt || '').slice(0, 7) === VM.ymd().slice(0, 7)), i => i.total);
@@ -336,10 +353,12 @@
     const src = id ? find(id) : null;
     const d = src ? JSON.parse(JSON.stringify(src)) : { id: '', book: f.book || 'OPD', receivedAt: VM.ymd(), supplier: '', invoiceNo: '', invoiceDate: VM.ymd(), refNo: '', prNo: '', poNo: '', itemCount: '', receivedBy: me(), pharmacyReceiver: '', subtotal: '', tax: '', total: '', lines: [], status: 'received', note: '' };
     const bt = opts.batch || null; // đang đối chiếu một đơn trong lô "Quét hàng loạt"
-    if (bt) { d.book = bt.book; d.receivedAt = bt.receivedAt; }
-    // Hóa đơn mới: sổ OPD / IPD phải chọn (đã chọn ở hộp Quét hóa đơn thì mang theo), không lấy theo bộ lọc
-    const needBook = !src && !bt && !opts.book;
+    if (bt) { d.book = bt.book || ''; d.receivedAt = bt.receivedAt; }
+    // Sổ OPD / IPD (góp ý của khoa 26/11/2026): hóa đơn mới tự xếp sổ theo FILE QUYẾT TOÁN (VM.settle.match – số HĐ, rồi dòng hàng).
+    // Không khớp → dược sĩ chọn. opts.book = dược sĩ đã chọn tay ở hộp Quét hóa đơn. Hóa đơn đã có giữ sổ cũ (chỉ nhắc nếu file ghi khác).
     if (!src && !bt) d.book = opts.book || '';
+    let bookManual = !!src || !!opts.book || !!(bt && bt.bookManual);
+    if (!src) d.bookSrc = opts.book || (bt && bt.bookManual) ? 'manual' : '';
     let handled = false;
     let ocrOrig = null, hdrOrig = {};
     if (opts.prefill) {
@@ -365,19 +384,18 @@
     const scanFirst = !src && !opts.prefill;
     let scanned = !scanFirst;
     const firstHtml = scanFirst ? `<div class="scan-first" id="ivFirst">
-        ${needBook ? `<div class="step-l"><span class="stp">1</span> Hóa đơn này của sổ nào? <span class="req">*</span><span class="muted small" style="font-weight:400">– kiểm tra lại hóa đơn thuộc Ngoại trú hay Nội trú</span></div>
-        ${bookPickHtml('ivBookPick', '')}` : ''}
-        <div class="step-l"><span class="stp">${needBook ? 2 : 1}</span> Quét mã hóa đơn <span class="req">*</span><span class="muted small" style="font-weight:400">– mã QR in trên hóa đơn, hoặc gõ số hóa đơn rồi Enter</span></div>
+        <div class="step-l"><span class="stp">1</span> Quét mã hóa đơn <span class="req">*</span><span class="muted small" style="font-weight:400">– mã QR in trên hóa đơn, hoặc gõ số hóa đơn rồi Enter</span></div>
         <div class="scan-row">
-          <div class="input-icon scan-in">${icon('scan')}<input class="input" id="ivCode" autocomplete="off" placeholder="Quét mã QR / gõ số hóa đơn" aria-label="Mã hoặc số hóa đơn" ${needBook ? 'disabled' : 'autofocus'}></div>
-          <button type="button" class="btn icon" id="ivCam" ${needBook ? 'disabled' : ''} title="Quét bằng camera" aria-label="Quét bằng camera">${icon('qr')}</button>
-          <button type="button" class="btn primary" id="ivGo" ${needBook ? 'disabled' : ''}>Tiếp tục ${icon('arrowr', 's')}</button>
+          <div class="input-icon scan-in">${icon('scan')}<input class="input" id="ivCode" autocomplete="off" placeholder="Quét mã QR / gõ số hóa đơn" aria-label="Mã hoặc số hóa đơn" autofocus></div>
+          <button type="button" class="btn icon" id="ivCam" title="Quét bằng camera" aria-label="Quét bằng camera">${icon('qr')}</button>
+          <button type="button" class="btn primary" id="ivGo">Tiếp tục ${icon('arrowr', 's')}</button>
         </div>
         <div class="sf-alt">
-          <label class="btn ghost sm" title="Đọc thẳng dữ liệu gốc – chính xác 100%"><input type="file" ${needBook ? 'disabled' : ''} accept=".xml,text/xml,application/xml" id="ivXml" hidden>${icon('file', 's')} Có file XML hóa đơn điện tử</label>
-          <button type="button" class="btn ghost sm" id="ivNoInvGo" ${needBook ? 'disabled' : ''}>${icon('truck', 's')} Hàng về – chưa có hóa đơn</button>
+          <label class="btn ghost sm" title="Đọc thẳng dữ liệu gốc – chính xác 100%"><input type="file" accept=".xml,text/xml,application/xml" id="ivXml" hidden>${icon('file', 's')} Có file XML hóa đơn điện tử</label>
+          <button type="button" class="btn ghost sm" id="ivNoInvGo">${icon('truck', 's')} Hàng về – chưa có hóa đơn</button>
         </div>
         <div class="alert bad hidden" id="ivFirstErr"></div>
+        <div class="muted small qt-hint">${icon('layers', 's')}<span>${qtHint()}</span></div>
       </div>` : '';
 
     VM.ui.modal({
@@ -387,6 +405,7 @@
       body: `${banner}${firstHtml}<div id="ivQT" class="${scanned ? '' : 'hidden'}"></div><fieldset class="form-grid lock-area" id="ivForm" ${scanned ? '' : 'disabled'}>
           <div class="c12" style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
             <div class="seg" id="ivBook"><button type="button" data-b="OPD">${icon('cart', 's')} Ngoại trú (OPD)</button><button type="button" data-b="IPD">${icon('package', 's')} Nội trú (IPD)</button></div>
+            <span class="book-note" id="ivBookNote" aria-live="polite"></span>
             <label class="check" ${canToggleNoInv ? '' : 'style="opacity:.5"'}><input type="checkbox" id="ivNoInv" ${noInv ? 'checked' : ''} ${canToggleNoInv ? '' : 'disabled'}><span>Hàng về nhưng <b>chưa có hóa đơn</b></span></label>
           </div>
           <div class="field c3"><label>Ngày hàng về <span class="req">*</span></label><input class="input" type="date" name="receivedAt" value="${v(d.receivedAt)}"></div>
@@ -422,15 +441,27 @@
         : `<button class="btn" data-x>Hủy</button>${src ? '' : `<button class="btn tonal" data-more ${scanned ? '' : 'disabled'}>Lưu &amp; ghi tiếp</button>`}<button class="btn primary" data-ok ${scanned ? '' : 'disabled'}>${icon('check', 's')} Lưu hóa đơn</button>`,
       onMount(el, close) {
         const q = s => el.querySelector(s);
-        let paintPick = () => { };
-        const setBook = b => { d.book = b; el.querySelectorAll('#ivBook [data-b]').forEach(x => x.classList.toggle('active', x.dataset.b === b)); q('#ivPharm').style.display = b === 'OPD' ? '' : 'none'; paintPick(b); };
-        el.querySelectorAll('#ivBook [data-b]').forEach(x => x.onclick = () => setBook(x.dataset.b));
+        const setBook = b => { d.book = b; el.querySelectorAll('#ivBook [data-b]').forEach(x => x.classList.toggle('active', x.dataset.b === b)); q('#ivBook').classList.toggle('need', !b); q('#ivPharm').style.display = b === 'IPD' ? 'none' : ''; };
+        el.querySelectorAll('#ivBook [data-b]').forEach(x => x.onclick = () => { bookManual = true; d.bookSrc = 'manual'; d.qtRef = null; setBook(x.dataset.b); autoBook(); });
         setBook(d.book);
-        if (needBook) paintPick = bindBookPick(el, 'ivBookPick', b => {
-          setBook(b);
-          el.querySelectorAll('#ivFirst [disabled]').forEach(x => { x.disabled = false; });
-          setTimeout(() => q('#ivCode') && q('#ivCode').focus(), 20);
-        });
+        // ----- Sổ theo file quyết toán -----
+        let qtMatch = null;
+        const autoBook = () => {
+          if (!el.isConnected) return;
+          const lines = detail ? d.lines.filter(l => l.name || l.code) : [];
+          qtMatch = VM.settle.match({ invoiceNo: noInv ? '' : q('#ivNo').value.trim(), supplier: q('#ivSup').value.trim(), sellerTax: cleanMst(q('#ivMst').value), lines });
+          if (qtMatch && qtMatch.by === 'invoice' && !src) [['#ivSup', qtMatch.sup], ['[name="prNo"]', qtMatch.pr]].forEach(([sel, val]) => { const i = q(sel); if (i && val && !i.value.trim()) { i.value = val; i.classList.add('ai-fill'); i.addEventListener('input', () => i.classList.remove('ai-fill'), { once: true }); } });
+          if (qtMatch && !bookManual) { d.bookSrc = 'qt'; d.qtRef = { file: qtMatch.file, sheet: qtMatch.sheet, by: qtMatch.by }; setBook(qtMatch.book); }
+          else if (!qtMatch && !bookManual && d.bookSrc === 'qt') { d.bookSrc = ''; d.qtRef = null; setBook(''); }
+          const n = q('#ivBookNote'), qs = VM.settle.summary();
+          let cls = '', html = '';
+          if (qtMatch && d.book === qtMatch.book) { cls = 'ok'; html = `${icon('checkc', 's')}<span>${VM.settle.why(qtMatch)}</span>`; }
+          else if (qtMatch) { cls = 'warn'; html = `${icon('alert', 's')}<span>File quyết toán ghi sổ <b>${BOOK[qtMatch.book]}</b> (${esc(qtMatch.file)}) – kiểm tra lại</span>`; }
+          else if (!d.book) { cls = 'warn'; html = `${icon('alert', 's')}<span>${qs.n ? 'Không tìm thấy hóa đơn này trong file quyết toán' : 'Chưa nhập file quyết toán'} – chọn sổ Ngoại trú / Nội trú</span>`; }
+          else if (bookManual && !src) { html = `<span>Sổ do bạn chọn${qs.n ? ' – không thấy trong file quyết toán' : ''}</span>`; }
+          n.className = 'book-note ' + cls; n.innerHTML = html;
+        };
+        const autoBookSoon = VM.debounce(autoBook, 200);
         const syncMode = () => {
           el.querySelectorAll('.inv-only').forEach(x => x.style.opacity = noInv ? .45 : 1);
           q('#ivNo').disabled = noInv;
@@ -501,6 +532,7 @@
           }
           drawQt();
           const probe = Object.assign({}, d, { supplier: q('#ivSup').value.trim(), sellerTax: cleanMst(q('#ivMst').value), invoiceNo: q('#ivNo').value.trim(), lines: detail ? d.lines : [] });
+          autoBookSoon();
           q('#ivWarn').innerHTML = warnings(probe, noInv).map(w => `<div class="alert ${w.lvl}" style="margin-top:8px">${icon('alert', 's')}<span>${w.text}</span></div>`).join('');
         }
         q('#lnAdd').onclick = () => { d.lines.push(blankLine()); drawLines(); el.querySelector('#lnBody tr:last-child [data-k="code"]').focus(); };
@@ -521,8 +553,8 @@
             const box = q('#ivFirst');
             box.className = 'scan-first done';
             box.innerHTML = `${icon('checkc')}<div style="flex:1;min-width:0"><b>${title}</b><small>${sub}</small></div><button type="button" class="btn ghost sm" id="ivRescan">${icon('refresh', 's')} Quét lại</button>`;
-            q('#ivRescan').onclick = () => { close(); openEditor(null, d.book ? { book: d.book } : {}); };
-            syncMode();
+            q('#ivRescan').onclick = () => { close(); openEditor(null, d.bookSrc === 'manual' && d.book ? { book: d.book } : {}); };
+            syncMode(); autoBook();
             const next = ['#ivSup', '#ivNo'].map(q).find(i => i && !i.disabled && !i.value.trim());
             setTimeout(() => (next || q('[name="poNo"]')).focus(), 30);
           };
@@ -551,7 +583,7 @@
           q('#ivNoInvGo').onclick = () => { noInv = true; q('#ivNoInv').checked = true; unlock('Hàng về – chưa có hóa đơn', 'Ghi nhận hàng về trước; khi NCC gửi hóa đơn, bấm “Đã có HĐ” trên dòng này để cập nhật số hóa đơn'); };
           q('#ivXml').onchange = async e => {
             const file = e.target.files[0]; if (!file) return;
-            try { const data = VM.ai.parseXmlInvoice(await file.text()); VM.store.log('Nhập XML hóa đơn điện tử', 'Sổ hóa đơn', `${data.supplier} · ${data.invoiceNo}`); close(); openEditor(null, { prefill: data, source: 'xml', book: d.book }); }
+            try { const data = VM.ai.parseXmlInvoice(await file.text()); VM.store.log('Nhập XML hóa đơn điện tử', 'Sổ hóa đơn', `${data.supplier} · ${data.invoiceNo}`); close(); openEditor(null, { prefill: data, source: 'xml', book: d.bookSrc === 'manual' ? d.book : '' }); }
             catch (err) { firstErr(esc(err.message)); }
           };
         }
@@ -560,7 +592,8 @@
           if (!scanned) return;
           const fd = VM.ui.formData(q('#ivForm'));
           const errs = [];
-          if (!d.book) errs.push('Chọn sổ Ngoại trú (OPD) hoặc Nội trú (IPD)');
+          autoBook();
+          if (!d.book) errs.push('Chọn sổ Ngoại trú (OPD) hoặc Nội trú (IPD) – không tìm thấy hóa đơn này trong file quyết toán');
           if (!fd.receivedAt) errs.push('Chọn ngày hàng về');
           if (!fd.supplier) errs.push('Nhập nhà cung cấp');
           if (!noInv && !fd.invoiceNo) errs.push('Nhập số hóa đơn (hoặc tick “chưa có hóa đơn”)');
@@ -602,6 +635,8 @@
           }
           if (opts.source) histPush(out, opts.source === 'xml' ? 'Nhập từ file XML hóa đơn điện tử' : 'Đọc bằng OCR – đã đối chiếu và lưu');
           if (bt) histPush(out, `Quét hàng loạt – đơn ${bt.pos}/${bt.of} (${bt.file})`);
+          if (!out.qtRef) delete out.qtRef;
+          if (!src || src.book !== out.book || (src.bookSrc || '') !== (out.bookSrc || '')) histPush(out, bookLine(out));
           handled = true;
           VM.store.save('invoice'); close();
           if ($('#iTable')) draw();
@@ -638,7 +673,7 @@
     VM.ui.modal({
       title: `${i.supplier}`, sub: `${VM.ui.pill(st.cls, st.label)} · ${BOOK[i.book]} · HĐ <span class="mono">${esc(i.invoiceNo || '—')}</span>`, ic: 'file', size: 'xl',
       body: `${i.status !== 'cancelled' ? qtHtml(qtVals(i)) : ''}<div class="form-grid"><div class="c8">
-          <dl class="kv"><dt>Ngày hàng về</dt><dd>${VM.fmtDate(i.receivedAt)}</dd><dt>Mã số thuế NCC</dt><dd class="mono">${esc(i.sellerTax || '—')}</dd><dt>Số HĐ · Ngày HĐ</dt><dd><span class="mono">${esc(i.invoiceNo || '—')}</span> · ${VM.fmtDate(i.invoiceDate) || '—'}</dd>
+          <dl class="kv"><dt>Sổ</dt><dd>${esc(BOOK[i.book] || i.book)}${i.bookSrc === 'qt' && i.qtRef ? ` <span class="muted small">· theo file quyết toán ${esc(i.qtRef.file)}${i.qtRef.sheet ? ' / ' + esc(i.qtRef.sheet) : ''}</span>` : i.bookSrc === 'manual' ? ' <span class="muted small">· dược sĩ chọn</span>' : ''}</dd><dt>Ngày hàng về</dt><dd>${VM.fmtDate(i.receivedAt)}</dd><dt>Mã số thuế NCC</dt><dd class="mono">${esc(i.sellerTax || '—')}</dd><dt>Số HĐ · Ngày HĐ</dt><dd><span class="mono">${esc(i.invoiceNo || '—')}</span> · ${VM.fmtDate(i.invoiceDate) || '—'}</dd>
           <dt>Mã tra cứu</dt><dd class="mono">${esc(i.refNo || '—')}</dd><dt>PR · PO</dt><dd class="mono">${esc(i.prNo || '—')} · ${esc(i.poNo || '—')}</dd>
           <dt>Người nhận hàng</dt><dd>${esc(i.receivedBy || '—')}${i.pharmacyReceiver ? ' · nhà thuốc: ' + esc(i.pharmacyReceiver) : ''}</dd>
           <dt>NVD nhận HĐ</dt><dd>${esc(i.nvdReceiver || '—')}${i.nvdAt ? ' · ' + VM.fmtDT(i.nvdAt) : ''}</dd>${i.grNo ? `<dt>Số CT nhập</dt><dd class="mono">${esc(i.grNo)}</dd>` : ''}
@@ -716,12 +751,9 @@
       : `Ảnh được gửi tới mô hình OCR chạy trong bệnh viện: <span class="mono">${esc(ai.ocrUrl || '—')}</span> · mô hình <span class="mono">${esc(ai.ocrModel || '—')}</span>.`;
     VM.ui.modal({
       title: 'Quét / nhập hóa đơn', sub: app ? 'Chọn cách nhanh và chính xác nhất. File XML đọc ngay trên máy; ảnh chụp được gửi cho AI đọc.' : 'Chọn cách nhanh và chính xác nhất. Dữ liệu không rời khỏi mạng nội bộ bệnh viện.', ic: 'scan', size: 'lg',
-      body: `${target ? '' : `<div class="book-step">
-          <div class="step-l"><span class="stp">1</span> Hóa đơn này của sổ nào? <span class="req">*</span><span class="muted small" style="font-weight:400">– kiểm tra lại hóa đơn thuộc Ngoại trú hay Nội trú trước khi quét</span></div>
-          ${bookPickHtml('scBook', '')}
-          <div class="step-l" style="margin-top:6px"><span class="stp">2</span> Chọn cách nhập</div>
-        </div>`}
-        <div class="scan-opts ${target ? '' : 'locked'}" id="scOpts" ${target ? '' : 'aria-disabled="true"'}>
+      body: `${target ? '' : `<div class="qt-auto ${VM.settle.summary().n ? '' : 'warn'}" id="scQt">${icon('layers', 's')}<span id="scQtHint">${qtHint()}</span>
+          <span class="qa-r">${bookSegHtml('scBook', '')}<button type="button" class="btn ghost sm" id="scQtf">File quyết toán</button></span></div>`}
+        <div class="scan-opts" id="scOpts">
           <label class="scan-opt best"><input type="file" accept=".xml,text/xml,application/xml" id="scXml" hidden>
             <span class="so-ic">${icon('file', 'l')}</span><b>File XML hóa đơn điện tử</b><span class="so-tag">Khuyến nghị · chính xác 100%</span>
             <small>Hóa đơn điện tử (TT78) luôn có file .xml gửi kèm email / cổng tra cứu của NCC. Đọc thẳng dữ liệu gốc – không cần OCR, không cần mạng.</small></label>
@@ -741,19 +773,19 @@
       onMount(el, close) {
         const st = el.querySelector('#scState');
         const fail = m => { st.innerHTML = `<div class="alert bad">${icon('alert', 's')}<span>${esc(m)}</span></div>`; };
-        let book = target ? (find(target) || {}).book || '' : ''; // hóa đơn mới: bắt buộc chọn, không chọn sẵn
-        bindBookPick(el, 'scBook', b => { book = b; const o = el.querySelector('#scOpts'); o.classList.remove('locked'); o.removeAttribute('aria-disabled'); st.innerHTML = ''; });
-        const needBook = () => { if (book) return false; el.querySelector('#scBook').classList.add('need'); fail('Chọn sổ Ngoại trú (OPD) hoặc Nội trú (IPD) trước khi quét hóa đơn.'); return true; };
+        let book = ''; // '' = tự động theo file quyết toán; OPD / IPD = dược sĩ chọn tay cho hóa đơn này / cả lô
+        bindBookSeg(el, 'scBook', b => { book = b; });
+        if (el.querySelector('#scQtf')) el.querySelector('#scQtf').onclick = () => VM.settle.open(() => { el.querySelector('#scQtHint').innerHTML = qtHint(); el.querySelector('#scQt').classList.toggle('warn', !VM.settle.summary().n); paintQtf(); });
         const done = (data, source, preview) => { close(); openEditor(target, { prefill: data, source, preview, book }); };
         el.querySelector('[data-x]').onclick = () => close();
         el.querySelector('[data-manual]').onclick = () => { close(); openEditor(target, target ? { receiveInvoice: true } : (book ? { book } : {})); };
         el.querySelector('#scXml').onchange = async e => {
-          const file = e.target.files[0]; if (!file || needBook()) return;
+          const file = e.target.files[0]; if (!file) return;
           try { const data = VM.ai.parseXmlInvoice(await file.text()); VM.store.log('Nhập XML hóa đơn điện tử', 'Sổ hóa đơn', `${data.supplier} · ${data.invoiceNo}`); done(data, 'xml'); }
           catch (err) { fail(err.message); }
         };
         const multi = async files => {
-          if (!files || !files.length || needBook()) return;
+          if (!files || !files.length) return;
           if (batch && batch.items.some(x => x.status === 'ok' || x.status === 'run' || x.status === 'wait')
             && !(await VM.ui.confirm({ title: 'Bắt đầu lô quét mới?', message: 'Kết quả quét hàng loạt trước còn đơn <b>chưa ghi vào sổ</b>. Quét lô mới sẽ bỏ các kết quả đó.', ok: 'Quét lô mới', danger: true }))) return;
           if (batch) batch.stop = true;
@@ -769,7 +801,7 @@
         }
         if (el.querySelector('#scResume')) el.querySelector('#scResume').onclick = () => { close(); openBatch(); };
         el.querySelector('#scImg').onchange = async e => {
-          const file = e.target.files[0]; if (!file || needBook()) return;
+          const file = e.target.files[0]; if (!file) return;
           st.innerHTML = `<div class="alert info">${icon('hourglass', 's')}<span>${onMachine ? 'Mô hình trên máy đang đọc hóa đơn… (khoảng 1–4 phút, cứ để hộp này mở)' : app ? 'Đang gửi ảnh cho AI đọc… (thường 10–30 giây)' : 'Đang đọc hóa đơn bằng mô hình nội bộ… (thường 10–60 giây tùy máy chủ)'}</span></div>`;
           el.querySelectorAll('.scan-opt').forEach(x => x.classList.add('busy'));
           try { const r = await VM.ai.ocrInvoice(file); VM.store.log('OCR hóa đơn', 'Sổ hóa đơn', `${r.data.supplier} · ${r.data.invoiceNo} · ${r.data.lines.length} dòng`); done(r.data, 'ocr', r.image); }
@@ -803,6 +835,7 @@
     if (!d.supplier) out.push({ lvl: 'bad', t: 'Thiếu NCC' });
     if (!d.invoiceNo) out.push({ lvl: 'bad', t: 'Thiếu số HĐ' });
     if (it.status === 'saved') return out;
+    if (!itemBook(it).book) out.push({ lvl: 'warn', t: 'Chưa rõ sổ – không thấy trong file quyết toán' });
     const inBook = S().invoices.find(x => x.status !== 'cancelled' && sameInv(x, d));
     const before = batch.items.find(x => x.n < it.n && ['ok', 'saved'].includes(x.status) && x.data && sameInv(x.data, d));
     if (inBook) out.push({ lvl: 'bad', t: `Trùng HĐ đã có trong sổ (${VM.fmtDate(inBook.receivedAt)})` });
@@ -813,7 +846,9 @@
     }
     return out;
   }
-  const canDirect = it => it.status === 'ok' && it.data && it.data.supplier && it.data.invoiceNo;
+  // Sổ của từng đơn trong lô: dược sĩ chọn cho cả lô, nếu không thì theo file quyết toán (không thấy → chưa rõ, phải đối chiếu)
+  const itemBook = it => batch.bookManual ? { book: batch.book, m: null } : (m => ({ book: m ? m.book : '', m }))(it.data ? VM.settle.match(it.data) : null);
+  const canDirect = it => it.status === 'ok' && it.data && it.data.supplier && it.data.invoiceNo && !!itemBook(it).book;
   const picked = it => canDirect(it) && (it.pick != null ? it.pick : !batchIssues(it).length);
   const batchTotal = d => d.lines.length ? VM.store.calcInvoice({ lines: d.lines.map(l => Object.assign({}, l)) }).total : (d.printedTotal || 0);
 
@@ -824,7 +859,7 @@
     if (!files.length) { VM.ui.toast(all.length ? 'Không có file ảnh hay XML hóa đơn nào trong số file đã chọn (PDF chưa hỗ trợ – chụp ảnh hoặc dùng file XML).' : 'Chưa chọn file nào', 'bad', 5000); return; }
     const cut = files.length > BATCH_MAX ? files.length - BATCH_MAX : 0;
     batch = {
-      id: VM.uid('b_'), user: me(), at: VM.iso(), book: book || f.book || 'OPD', receivedAt: VM.ymd(), running: false, stop: false, view: null,
+      id: VM.uid('b_'), user: me(), at: VM.iso(), book: book || '', bookManual: !!book, receivedAt: VM.ymd(), running: false, stop: false, view: null,
       note: [ignored && `bỏ qua ${ignored} file không phải ảnh / XML`, cut && `chỉ lấy ${BATCH_MAX} file đầu (bỏ ${cut} file)`].filter(Boolean).join(' · '),
       items: files.slice(0, BATCH_MAX).map((file, k) => ({ n: k + 1, file, name: file.name, xml: isXmlFile(file), status: 'wait' })),
     };
@@ -875,7 +910,7 @@
   }
 
   function batchRow(it) {
-    const d = it.data, iss = batchIssues(it), dis = !canDirect(it);
+    const d = it.data, iss = batchIssues(it), dis = !canDirect(it), bk = d && it.status !== 'saved' ? itemBook(it) : null;
     const fileCell = `<div class="bt-file">${it.image ? `<img class="bt-th" src="${it.image}" alt="">` : `<span class="bt-th ic">${icon(it.xml ? 'file' : 'scan', 's')}</span>`}<span title="${esc(it.name)}">${esc(it.name)}</span></div>`;
     let st;
     if (it.status === 'wait') st = `<span class="muted small">Chờ</span>`;
@@ -888,7 +923,7 @@
     return `<tr class="bt-${it.status}${d && ['ok', 'skip'].includes(it.status) ? ' clickable' : ''}" data-n="${it.n}">
       <td onclick="event.stopPropagation()"><input type="checkbox" data-pick="${it.n}" ${picked(it) ? 'checked' : ''} ${dis ? 'disabled' : ''} aria-label="Chọn ghi thẳng đơn ${it.n}"></td>
       <td class="bt-n">${it.n}</td><td class="bt-c-file">${fileCell}</td>
-      <td class="bt-c-ncc">${d ? `<div class="t-title" title="${esc(d.supplier)}">${d.supplier ? esc(d.supplier) : '<span style="color:var(--danger)">Chưa đọc được NCC</span>'}</div><div class="t-sub">${d.invoiceNo ? `HĐ <span class="mono">${esc(d.invoiceNo)}</span>` : '<span style="color:var(--danger)">Chưa có số HĐ</span>'}${d.invoiceDate ? ' · ' + VM.fmtDate(d.invoiceDate) : ''}${d.sellerTax ? ` · MST <span class="mono">${esc(d.sellerTax)}</span>` : ''}</div><div class="t-sub bt-meta">${batchTotal(d) ? money(batchTotal(d)) : ''}${d.lines.length ? ` · ${num(d.lines.length)} dòng` : ''}</div>` : '<span class="muted">—</span>'}</td>
+      <td class="bt-c-ncc">${d ? `<div class="t-title" title="${esc(d.supplier)}">${d.supplier ? esc(d.supplier) : '<span style="color:var(--danger)">Chưa đọc được NCC</span>'}</div><div class="t-sub">${d.invoiceNo ? `HĐ <span class="mono">${esc(d.invoiceNo)}</span>` : '<span style="color:var(--danger)">Chưa có số HĐ</span>'}${d.invoiceDate ? ' · ' + VM.fmtDate(d.invoiceDate) : ''}${d.sellerTax ? ` · MST <span class="mono">${esc(d.sellerTax)}</span>` : ''}</div>${bk && bk.book ? `<div class="t-sub bt-book">${VM.ui.pill(bk.book === 'IPD' ? 'info' : 'pri', BOOK[bk.book])} <span class="muted">${bk.m ? (bk.m.by === 'invoice' ? 'theo số HĐ trong file quyết toán' : 'theo dòng hàng trong file quyết toán') : 'chọn cho cả lô'}</span></div>` : ''}<div class="t-sub bt-meta">${batchTotal(d) ? money(batchTotal(d)) : ''}${d.lines.length ? ` · ${num(d.lines.length)} dòng` : ''}</div>` : '<span class="muted">—</span>'}</td>
       <td class="num bt-c-ln">${d ? num(d.lines.length) : ''}</td><td class="num bt-c-qty">${qty === '' ? '' : num(qty)}</td>
       <td class="num bt-c-tot"><b>${d ? (batchTotal(d) ? money(batchTotal(d)) : '—') : ''}</b></td>
       <td class="bt-c-st">${st}${it.ms && it.status !== 'run' ? `<div class="t-sub xd">${(it.ms / 1000).toFixed(1).replace('.', ',')} giây</div>` : ''}</td></tr>`;
@@ -942,7 +977,7 @@
       title: 'Quét hàng loạt', ic: 'layers', size: 'xl',
       sub: 'Thứ tự theo tên file. Bấm một dòng để xem / sửa đơn đó; “Đối chiếu lần lượt” mở từng đơn từ đầu đến cuối.',
       body: `<div class="bt-opts">
-          <div class="seg" id="btBook"><button type="button" data-b="OPD">${icon('cart', 's')} Ngoại trú</button><button type="button" data-b="IPD">${icon('package', 's')} Nội trú</button></div>
+          <label class="bt-date">Sổ ${bookSegHtml('btBook', b.bookManual ? b.book : '')}</label>
           <label class="bt-date">Ngày hàng về <input class="input" type="date" id="btRecv" value="${esc(b.receivedAt)}"></label>
         </div>
         <div id="btProg" class="bt-prog"></div>
@@ -951,9 +986,7 @@
       onClose: () => { b.view = null; },
       onMount(el, close) {
         b.view = el; b.close = close;
-        const setBook = v => { b.book = v; el.querySelectorAll('#btBook [data-b]').forEach(x => x.classList.toggle('active', x.dataset.b === v)); };
-        el.querySelectorAll('#btBook [data-b]').forEach(x => x.onclick = () => setBook(x.dataset.b));
-        setBook(b.book);
+        bindBookSeg(el, 'btBook', v => { b.book = v; b.bookManual = !!v; b.items.forEach(x => { x.pick = null; }); paintBatch(); });
         el.querySelector('#btRecv').onchange = e => { b.receivedAt = e.target.value || VM.ymd(); };
         paintBatch();
       },
@@ -972,7 +1005,7 @@
     const after = () => { if (batch !== b) return; const nx = nextOk(); if (chain && nx >= 0) reviewItem(nx, true); else openBatch(); };
     it.status = 'ok';
     openEditor(null, { prefill: it.data, source: it.source, preview: it.image, batch: {
-      pos: it.n, of: b.items.length, file: it.name, book: b.book, receivedAt: b.receivedAt, more: chain && nextOk() >= 0,
+      pos: it.n, of: b.items.length, file: it.name, book: itemBook(it).book, bookManual: b.bookManual, receivedAt: b.receivedAt, more: chain && nextOk() >= 0,
       onSaved: inv => { it.status = 'saved'; it.savedId = inv.id; it.pick = false; after(); },
       onSkip: () => { it.status = 'skip'; after(); },
       onCancel: () => openBatch(),
@@ -983,17 +1016,20 @@
   async function directSave() {
     const b = batch, list = b.items.filter(picked);
     if (!list.length) return;
-    const nOcr = list.filter(x => x.source === 'ocr').length;
+    const nOcr = list.filter(x => x.source === 'ocr').length, books = list.map(itemBook);
+    const nb = k => books.filter(x => x.book === k).length;
     if (!(await VM.ui.confirm({ title: `Ghi thẳng ${list.length} hóa đơn vào sổ?`, ok: `Ghi ${list.length} đơn`,
-      message: `Ghi theo thứ tự <b>#${list.map(x => x.n).join(', #')}</b> vào sổ <b>${BOOK[b.book]}</b>, ngày hàng về <b>${VM.fmtDate(b.receivedAt)}</b>.${nOcr ? `<br><br>${nOcr} đơn do AI đọc từ ảnh <b>chưa được đối chiếu</b> – số liệu có thể sai. Nên dùng “Đối chiếu lần lượt” nếu chưa kiểm tra.` : ''}` }))) return;
+      message: `Ghi theo thứ tự <b>#${list.map(x => x.n).join(', #')}</b> ${b.bookManual ? `vào sổ <b>${BOOK[b.book]}</b>` : `theo file quyết toán: <b>${nb('OPD')}</b> đơn Ngoại trú · <b>${nb('IPD')}</b> đơn Nội trú`}, ngày hàng về <b>${VM.fmtDate(b.receivedAt)}</b>.${nOcr ? `<br><br>${nOcr} đơn do AI đọc từ ảnh <b>chưa được đối chiếu</b> – số liệu có thể sai. Nên dùng “Đối chiếu lần lượt” nếu chưa kiểm tra.` : ''}` }))) return;
     const t0 = Date.now();
     list.forEach((it, k) => {
       const pf = it.data, lines = pf.lines.map(l => Object.assign({}, l));
-      const inv = { id: VM.uid('i_'), book: b.book, receivedAt: b.receivedAt, supplier: pf.supplier, sellerTax: pf.sellerTax || '', invoiceSymbol: pf.invoiceSymbol || '', invoiceNo: pf.invoiceNo, invoiceDate: pf.invoiceDate || '', refNo: pf.refNo || '',
+      const bk = books[k];
+      const inv = { id: VM.uid('i_'), book: bk.book, bookSrc: bk.m ? 'qt' : 'manual', ...(bk.m ? { qtRef: { file: bk.m.file, sheet: bk.m.sheet, by: bk.m.by } } : {}), receivedAt: b.receivedAt, supplier: pf.supplier, sellerTax: pf.sellerTax || '', invoiceSymbol: pf.invoiceSymbol || '', invoiceNo: pf.invoiceNo, invoiceDate: pf.invoiceDate || '', refNo: pf.refNo || '',
         prNo: '', poNo: pf.poNo || '', receivedBy: me(), pharmacyReceiver: '', note: '', lines, status: 'received', source: it.source, createdAt: VM.iso(t0 + k), createdBy: me(), history: [] };
       if (lines.length) VM.store.calcInvoice(inv);
       else Object.assign(inv, { itemCount: 0, totalQty: 0, subtotal: pf.printedSubtotal || 0, tax: pf.printedTax || 0, total: pf.printedTotal || (pf.printedSubtotal || 0) + (pf.printedTax || 0) });
       histPush(inv, 'Ghi sổ hóa đơn');
+      histPush(inv, bookLine(inv));
       histPush(inv, `Quét hàng loạt – đơn ${it.n}/${b.items.length} (${it.name}) – ${it.source === 'xml' ? 'từ file XML hóa đơn điện tử' : 'AI đọc ảnh, ghi thẳng chưa đối chiếu'}`);
       S().invoices.push(inv);
       if (!S().settings.suppliers.includes(inv.supplier)) S().settings.suppliers.push(inv.supplier);
@@ -1011,6 +1047,7 @@
     keys: [['S', 'Quét hóa đơn'], ['N', 'Ghi tay'], ['Q', 'Copy quyết toán trong ngày'], ['Enter', 'Thêm dòng hàng']],
     tour: () => [
       { el: '#iScan', title: 'Quét hóa đơn', text: 'Phím <kbd>S</kbd>. Chọn file XML hóa đơn điện tử (chính xác 100%) hoặc chụp ảnh hóa đơn giấy để AI đọc. Ô do máy đọc được tô <b class="tour-hot">vàng</b>. Nhiều hóa đơn một lúc: chọn <b>Quét hàng loạt</b> rồi chờ, kết quả xếp đúng thứ tự file.' },
+      { el: '#iQtf', title: 'File quyết toán', text: 'Nhập file quyết toán <b>Ngoại trú</b> và <b>Nội trú</b> (mỗi sổ một file hoặc một sheet). Khi quét, app tìm số hóa đơn / thuốc trong các file này để <b>tự xếp hóa đơn vào đúng sổ</b> – không phải chọn tay.' },
       { el: '#iNew', title: 'Ghi tay', text: 'Phím <kbd>N</kbd>. Bước đầu luôn là <b>quét mã QR trên hóa đơn hoặc gõ số hóa đơn</b> – app kiểm tra trùng ngay, sau đó mới mở các ô khác.' },
       { el: '#iKpis', title: 'Việc cần làm', text: 'Hàng về chưa có HĐ · chờ bàn giao NVD · chờ nhập hệ thống. Bấm vào ô để lọc nhanh.' },
       { el: '#iTabs', title: 'Trạng thái hóa đơn', text: 'Hàng về → nhận HĐ → bàn giao NVD → nhập hệ thống.' },

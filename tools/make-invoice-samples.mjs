@@ -5,6 +5,8 @@
 //   eval/samples/hoa-don-thu/01-….png … 10-….png, 11-….xml, 12-….xml   → chọn cả thư mục khi "Quét hàng loạt"
 //   eval/samples/hoa-don-thu/DAP-AN.md                                     → đáp án từng file để đối chiếu kết quả quét
 //   eval/samples/ocr/k01-<kiểu>.png + .json                                → để npm run eval chấm theo từng kiểu
+//   eval/samples/hoa-don-thu/quyet-toan/QT-Ngoai-tru-….csv, QT-Noi-tru-….csv → file quyết toán mẫu (mỗi sổ một file):
+//     Sổ hóa đơn → File quyết toán → nhập 2 file này, rồi quét → app tự xếp từng hóa đơn vào đúng sổ (cột "Sổ" trong DAP-AN.md)
 // Mẹo kiểm tra thứ tự: 2 chữ số cuối của Số hóa đơn = số thứ tự file (file 07 → số HĐ …07).
 // Tùy chọn: --chrome "<đường dẫn chrome.exe>"
 import fs from 'node:fs';
@@ -246,6 +248,25 @@ if (key[0]) {
 }
 
 const qty = inv => inv.lines.reduce((s, l) => s + l.qty, 0);
+
+// ---------- file quyết toán mẫu: mỗi sổ một file (cột như file quyết toán của khoa, Khaosat §4.5) ----------
+// File lẻ (01, 03, …) → Ngoại trú, file chẵn → Nội trú; file trùng với 01 cùng sổ với 01. Kèm vài dòng "hàng chưa về" (chưa có số HĐ).
+const QT = path.join(OUT, 'quyet-toan');
+fs.mkdirSync(QT, { recursive: true });
+key.forEach(k => { k.book = k.dup ? key[0].book : (+k.no % 2 ? 'OPD' : 'IPD'); });
+const csv = rows => '\ufeff' + rows.map(r => r.map(v => { const t = String(v ?? ''); return /[",;\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }).join(',')).join('\r\n') + '\r\n';
+const QT_HEAD = ['STT', 'Ngày dự trù', 'Số PR', 'Mã OH', 'NCC', 'Tên thuốc', 'ĐVT', 'SL dự trù', 'SL đã về', 'Hàng chưa về', 'Ngày hàng về', 'Số hóa đơn', 'Ghi chú'];
+for (const [book, label] of [['OPD', 'Ngoai-tru'], ['IPD', 'Noi-tru']]) {
+  const rows = [];
+  key.filter(k => k.book === book && !k.dup).forEach(k => {
+    const pr = 'PR' + int(1000000, 1999999), arr = k.inv.invoiceDate;
+    k.inv.lines.forEach(l => rows.push([rows.length + 1, dmy(`2026-11-${pad(Math.max(1, +arr.slice(8) - 2), 2)}`), pr, l.code, k.inv.supplier, l.name, l.unit, l.qty, l.qty, 0, dmy(arr), k.inv.invoiceNo, '']));
+  });
+  // hàng đã dự trù nhưng chưa về – chưa có số hóa đơn
+  shuffle(ITEMS).slice(0, 3).forEach(([name, unit]) => { const n = pick([10, 20, 50]); rows.push([rows.length + 1, dmy('2026-11-20'), 'PR' + int(1000000, 1999999), 'SP' + int(1000, 9999), pick(SUPPLIERS)[0], name, unit, n, 0, n, '', '', 'Chờ NCC giao']); });
+  fs.writeFileSync(path.join(QT, `QT-${label}-11-2026.csv`), csv([[`FILE QUYẾT TOÁN ${book === 'OPD' ? 'NGOẠI TRÚ' : 'NỘI TRÚ'} – THÁNG 11/2026 (MẪU THỬ – KHÔNG CÓ GIÁ TRỊ)`], QT_HEAD, ...rows]));
+  console.log(`✓ quyet-toan/QT-${label}-11-2026.csv (${rows.length} dòng)`);
+}
 fs.writeFileSync(path.join(OUT, 'DAP-AN.md'), `# Đáp án bộ hóa đơn mẫu (MẪU THỬ – KHÔNG CÓ GIÁ TRỊ)
 
 Sinh bằng \`npm run samples:invoices\`. Nhà cung cấp, MST, thuốc, số lô đều hư cấu.
@@ -253,9 +274,11 @@ Sinh bằng \`npm run samples:invoices\`. Nhà cung cấp, MST, thuốc, số l�
 **Kiểm tra thứ tự:** 2 chữ số cuối của Số hóa đơn = số thứ tự file (file 07 → số HĐ kết thúc bằng 07; riêng file ${key.length ? key[key.length - 1].no : '12'} trùng với file 01).
 Trong app: Sổ hóa đơn → Quét hóa đơn → **Quét hàng loạt** → chọn tất cả file trong thư mục này.
 
-| # | File | Kiểu trình bày | Nhà cung cấp | Số HĐ | Ngày HĐ | Số dòng | SL tổng | Tiền hàng | Thuế | Tổng thanh toán |
-|---|---|---|---|---|---|---|---|---|---|---|
-${key.map(k => `| ${k.no} | \`${k.file}\` | ${k.desc} | ${k.inv.supplier} | \`${k.inv.invoiceNo}\` | ${dmy(k.inv.invoiceDate)} | ${k.inv.lines.length} | ${vn(qty(k.inv))} | ${vn(k.inv.subtotal)} | ${vn(k.inv.tax)} | **${vn(k.inv.total)}** |`).join('\n')}
+**Sổ Ngoại trú / Nội trú:** nhập 2 file trong \`quyet-toan/\` (Sổ hóa đơn → File quyết toán) trước khi quét – app tự xếp từng hóa đơn vào sổ ở cột "Sổ".
+
+| # | File | Kiểu trình bày | Sổ | Nhà cung cấp | Số HĐ | Ngày HĐ | Số dòng | SL tổng | Tiền hàng | Thuế | Tổng thanh toán |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+${key.map(k => `| ${k.no} | \`${k.file}\` | ${k.desc} | ${k.book === 'OPD' ? 'Ngoại trú' : 'Nội trú'} | ${k.inv.supplier} | \`${k.inv.invoiceNo}\` | ${dmy(k.inv.invoiceDate)} | ${k.inv.lines.length} | ${vn(qty(k.inv))} | ${vn(k.inv.subtotal)} | ${vn(k.inv.tax)} | **${vn(k.inv.total)}** |`).join('\n')}
 
 ## Chi tiết dòng hàng
 

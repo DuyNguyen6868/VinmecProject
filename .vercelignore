@@ -5,6 +5,13 @@ serve.py
 chay.bat
 *.md
 *.xlsx
+*.xls
+*.xlsm
+*.xlsb
+*.csv
+*.ods
+du-lieu-that/
+Voice/
 vinmec-pharmacy-backup_*.json
 vinmec-pharmacy-snapshot_*.json
 .env

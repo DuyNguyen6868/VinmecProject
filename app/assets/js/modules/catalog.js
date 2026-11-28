@@ -30,6 +30,23 @@
     masap: 'sap', sap: 'sap', mavachgtin: 'gtin', mavach: 'gtin', gtin: 'gtin', barcode: 'gtin', ean: 'gtin', hoatchat: 'ingredient', nhomduocly: 'group',
     tontoithieu: 'minStock', dvt2: 'u2', heso2: 'f2', gia2: 'p2', dvt3: 'u3', heso3: 'f3', gia3: 'p3', dvtbanmacdinh: 'defaultUnit', dvtmacdinh: 'defaultUnit', trangthai: 'status',
   };
+  /* Tiêu đề cột → trường. Ngoài file mẫu còn nhận file danh mục + bảng giá của khoa (tiêu đề song ngữ, nhiều dòng trong 1 ô):
+     "Mã OH / OH Code" → mã hàng, "Tên thuốc, nồng độ, hàm lượng / Name of product" → tên, "Đơn vị tính / UOM" → ĐVT,
+     "Giá ngoại trú (gồm VAT)" → giá bán. Tỉ lệ VAT, giá chưa VAT, giá nội trú, Ghi chú, cột "UOM" tiếng Anh: bỏ qua, không lưu ở đâu. */
+  function headKey(h) {
+    const n = VM.normalize(h);
+    if (!n) return null;
+    if (MAP[n]) return MAP[n];
+    if (/chuavat|chuathue|withoutvat|truocthue|noitru|inpatient|tilevat|tylevat|thuesuat|vatrate|ghichu|^note/.test(n)) return null;
+    if (/^(maoh|ohcode|mathuoc|mahang)/.test(n)) return 'code';
+    if (/^(tenthuoc|tenhang|nameofproduct|productname)/.test(n)) return 'name';
+    if (/^(donvitinh|dvt)/.test(n)) return 'u1';
+    if (/^(gia|price)/.test(n) && /gomvat|cavat|cothue|sauthue|withvat|inclvat|ngoaitru|outpatient|giaban/.test(n)) return 'p1';
+    return null;
+  }
+  const headLabel = h => String(h ?? '').split(/\r?\n/)[0].replace(/\s+/g, ' ').trim();
+  // Giá: số trong ô Excel, hoặc chữ "12.500" / "12,500" / "12 500 đ"
+  const priceNum = v => (typeof v === 'string' && /^\s*\d{1,3}(,\d{3})+(\.\d+)?\s*(đ|vnd|vnđ)?\s*$/i.test(v) ? VM.parseNum(v.replace(/,/g, '').replace(/[^\d.]/g, '')) : VM.parseNum(v));
   function catFrom(v) {
     const n = VM.normalize(v).replace(/\s+/g, '');
     if (!n) return '';
@@ -319,13 +336,14 @@
   function exportXls() { VM.xlsx.exportXlsx({ 'Danh mục': [[...HEAD, ...EXTRA], ...S().products.map(toRow)] }, `vinmec_danh_muc_${VM.fileStamp()}.xlsx`); }
 
   // Đọc 1 dòng Excel → { o, units, stock, expiry, errs, exists }
-  function parseRow(o, line) {
-    const errs = [], exists = S().products.find(p => p.code.toLowerCase() === String(o.code || '').toLowerCase());
+  // opt.noExpiry: file không có cột HSD (VD danh mục + bảng giá của khoa) → thuốc mới để HSD trống, nhập sau
+  function parseRow(o, line, opt = {}) {
+    const errs = [], exists = S().products.find(p => p.code.toLowerCase() === String(o.code || '').trim().toLowerCase());
     const str = k => (o[k] === undefined || o[k] === null ? '' : String(o[k]).trim());
     if (!str('code')) errs.push('thiếu mã');
     if (!str('name')) errs.push('thiếu tên');
-    const main = str('u1') ? { name: str('u1'), factor: 1, price: Math.round(VM.parseNum(o.p1)) } : null;
-    const extra = [[o.u2, o.f2, o.p2], [o.u3, o.f3, o.p3]].filter(([n]) => n && String(n).trim()).map(([name, factor, price]) => ({ name: String(name).trim(), factor: Math.floor(VM.parseNum(factor)) || 0, price: Math.round(VM.parseNum(price)) }));
+    const main = str('u1') ? { name: str('u1'), factor: 1, price: Math.round(priceNum(o.p1)) } : null;
+    const extra = [[o.u2, o.f2, o.p2], [o.u3, o.f3, o.p3]].filter(([n]) => n && String(n).trim()).map(([name, factor, price]) => ({ name: String(name).trim(), factor: Math.floor(VM.parseNum(factor)) || 0, price: Math.round(priceNum(price)) }));
     let units = null, rowFactor = 1;
     if (!main) errs.push('thiếu ĐVT');
     else if (extra.length || !exists) {
@@ -341,7 +359,7 @@
     }
     if (units && new Set(units.map(u => u.name.toLowerCase())).size !== units.length) errs.push('ĐVT trùng');
     const expiry = VM.parseDate(o.expiry) || (exists && !str('expiry') ? exists.expiry : '');
-    if (!expiry) errs.push(str('expiry') ? 'HSD không hợp lệ' : 'thiếu HSD');
+    if (!expiry && (str('expiry') || !opt.noExpiry)) errs.push(str('expiry') ? 'HSD không hợp lệ' : 'thiếu HSD');
     let stock;
     if (str('stock') !== '') stock = Math.max(0, Math.floor(VM.parseNum(o.stock)));
     else if (str('qtyU') !== '') stock = Math.max(0, Math.round(VM.parseNum(o.qtyU) * rowFactor));
@@ -352,34 +370,59 @@
     let rows;
     try { rows = await VM.xlsx.readTable(file); } catch (e) { VM.ui.toast(e.message, 'bad', 6000); return; }
     if (rows.length < 2) { VM.ui.toast('File không có dữ liệu', 'warn'); return; }
-    const keys = rows[0].map(h => MAP[VM.normalize(h).replace(/[^a-z0-9]/g, '')] || null);
-    if (!keys.includes('code') || !keys.includes('name')) { VM.ui.toast('Thiếu cột “Mã hàng” hoặc “Tên hàng”. Hãy dùng file mẫu.', 'bad', 6000); return; }
-    const parsed = rows.slice(1).filter(r => r.some(c => String(c ?? '').trim())).map((r, i) => {
+    // Dòng tiêu đề: dòng đầu tiên (trong 15 dòng đầu) có cả cột mã và cột tên – file của khoa có thể có dòng tên bảng phía trên
+    let hi = -1, keys = [];
+    for (let i = 0; i < Math.min(rows.length, 15); i++) {
+      const k = (rows[i] || []).map(headKey);
+      if (k.includes('code') && k.includes('name')) { hi = i; keys = k; break; }
+    }
+    if (hi < 0) { VM.ui.toast('Không thấy dòng tiêu đề có cột “Mã hàng” (hoặc “Mã OH”) và “Tên hàng” (hoặc “Tên thuốc”) trong 15 dòng đầu. Hãy dùng file mẫu.', 'bad', 7000); return; }
+    const opt = { noExpiry: !keys.includes('expiry') }, noCat = !keys.includes('category');
+    // Cột có tiêu đề nhưng app không lấy (VD Tỉ lệ VAT, Giá chưa VAT, Ghi chú) – liệt kê cho người nhập biết là không lưu
+    const skipped = [...new Set(rows[hi].map((h, j) => (keys[j] || !headLabel(h)) ? '' : headLabel(h)).filter(Boolean))];
+    const dupCol = keys.map((k, j) => k && keys.indexOf(k) !== j ? headLabel(rows[hi][j]) : '').filter(Boolean);
+    const parsed = rows.slice(hi + 1).map((r, i) => [r || [], (r && r.line) || hi + 2 + i]).filter(([r]) => r.some(c => String(c ?? '').trim())).map(([r, line]) => {
       const o = {}; keys.forEach((k, j) => { if (k && o[k] === undefined) o[k] = typeof r[j] === 'string' ? r[j].trim() : r[j]; });
-      return parseRow(o, i + 2);
+      return parseRow(o, line, opt);
+    });
+    // Mã lặp lại trong file: máy chủ từ chối cả nhóm 500 dòng → chặn trước, chỉ giữ lần xuất hiện đầu
+    const seenCode = new Map();
+    parsed.forEach(x => {
+      const k = String(x.o.code ?? '').trim().toLowerCase();
+      if (!k) return;
+      if (seenCode.has(k)) x.errs.push(`mã lặp lại (đã có ở dòng ${seenCode.get(k)})`); else seenCode.set(k, x.line);
     });
     if (!head()) parsed.forEach(x => { if (!x.exists) x.errs.unshift('mã mới – chỉ Trưởng khoa được thêm thuốc mới'); });
     const ok = parsed.filter(x => !x.errs.length), bad = parsed.filter(x => x.errs.length);
+    const newNoCat = noCat && ok.some(x => !x.exists);
+    const catTag = (x, c) => x.cat || (x.exists && x.exists.category) ? `<span class="tag ${c}">${esc(CAT[c].short)}</span>` : `<span class="tag ${c}" data-defcat>${esc(CAT[c].short)}</span>`;
     VM.ui.modal({
       title: 'Xem trước dữ liệu nhập', sub: esc(file.name), ic: 'upload', size: 'xl',
       body: `<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="card kpi"><div class="kpi-ic">${icon('plus')}</div><div><span>Thêm mới</span><strong>${ok.filter(x => !x.exists).length}</strong></div></div><div class="card kpi"><div class="kpi-ic info">${icon('refresh')}</div><div><span>Cập nhật theo mã</span><strong>${ok.filter(x => x.exists).length}</strong></div></div><div class="card kpi"><div class="kpi-ic ${bad.length ? 'danger' : ''}">${icon('alert')}</div><div><span>Lỗi – bỏ qua</span><strong style="color:${bad.length ? 'var(--danger)' : 'inherit'}">${bad.length}</strong></div></div></div>
         ${bad.length ? `<div class="alert bad" style="margin-bottom:12px">${icon('alert', 's')}<div>${bad.slice(0, 8).map(x => `Dòng ${x.line}: ${esc(x.errs.join(', '))}`).join('<br>')}${bad.length > 8 ? '<br>…' : ''}</div></div>` : ''}
         ${ok.length ? `<div class="table-wrap imp-prev"><table class="t"><thead><tr><th></th><th>Mã hàng</th><th>Tên hàng</th><th>Nhóm</th><th>Hàm lượng</th><th>Kho</th><th>ĐVT</th><th class="num">Giá bán</th><th class="num">Tồn</th><th>HSD</th><th>Số lô</th></tr></thead><tbody>
-          ${ok.slice(0, 12).map(x => { const c = x.cat || (x.exists && x.exists.category) || 'other', u = x.units[0]; return `<tr><td>${x.exists ? VM.ui.pill('info', 'Cập nhật', 'refresh') : VM.ui.pill('ok', 'Mới', 'plus')}</td><td class="mono">${esc(x.o.code)}</td><td><b>${esc(x.o.name)}</b></td><td><span class="tag ${c}">${esc(CAT[c].short)}</span></td><td>${esc(x.o.strength ?? (x.exists && x.exists.strength) ?? '')}</td><td>${esc(storeLabel(storeFrom(x.o.store) || (x.exists && x.exists.store) || 'Y001'))}</td><td>${esc(u.name)}</td><td class="num">${money(u.price)}</td><td class="num">${x.stock === undefined ? '<span class="muted">giữ nguyên</span>' : num(x.stock)}</td><td>${VM.fmtDate(x.expiry)}</td><td class="mono">${esc(x.o.lot ?? '')}</td></tr>`; }).join('')}
+          ${ok.slice(0, 12).map(x => { const c = x.cat || (x.exists && x.exists.category) || (noCat ? 'otc' : 'other'), u = x.units[0]; return `<tr><td>${x.exists ? VM.ui.pill('info', 'Cập nhật', 'refresh') : VM.ui.pill('ok', 'Mới', 'plus')}</td><td class="mono">${esc(x.o.code)}</td><td><b>${esc(x.o.name)}</b></td><td>${catTag(x, c)}</td><td>${esc(x.o.strength ?? (x.exists && x.exists.strength) ?? '')}</td><td>${esc(storeLabel(storeFrom(x.o.store) || (x.exists && x.exists.store) || 'Y001'))}</td><td>${esc(u.name)}</td><td class="num">${money(u.price)}</td><td class="num">${x.stock === undefined ? '<span class="muted">giữ nguyên</span>' : num(x.stock)}</td><td>${VM.fmtDate(x.expiry)}</td><td class="mono">${esc(x.o.lot ?? '')}</td></tr>`; }).join('')}
           ${ok.length > 12 ? `<tr><td colspan="11" class="muted small">… và ${ok.length - 12} dòng nữa</td></tr>` : ''}</tbody></table></div>` : ''}
+        ${skipped.length || dupCol.length ? `<div class="alert info" id="impSkip" style="margin:12px 0">${icon('shield', 's')}<span>Bỏ qua, <b>không lưu</b> vào app: ${skipped.concat(dupCol.map(h => h + ' (cột thứ 2 cùng loại)')).map(h => '“' + esc(h) + '”').join(', ')}.</span></div>` : ''}
+        ${newNoCat ? `<div class="field" style="max-width:360px;margin:12px 0"><label for="impCat">File không có cột “Nhóm hàng” – xếp thuốc <b>mới</b> vào nhóm</label>
+          <select class="select" id="impCat">${Object.keys(CAT).map(k => `<option value="${k}" ${k === 'otc' ? 'selected' : ''}>${esc(CAT[k].label)}</option>`).join('')}</select>
+          <span class="muted small">Thuốc đã có trong danh mục giữ nhóm cũ. Sửa từng thuốc sau ở Danh mục.</span></div>` : ''}
+        ${opt.noExpiry && ok.some(x => !x.exists) ? `<div class="alert warn" style="margin:12px 0">${icon('alert', 's')}<span>File không có cột “Hạn sử dụng”: thuốc mới được thêm với HSD trống, tồn 0. Nhập tồn / lô / HSD sau (form sửa hoặc file mẫu).</span></div>` : ''}
         <label class="check"><input type="checkbox" id="impStock" checked> Cập nhật cả số lượng tồn từ file (bỏ chọn để chỉ cập nhật ${head() ? 'thông tin & giá' : 'lô, HSD, tồn tối thiểu'})</label>
         <div class="alert info">${icon('shield', 's')}<span>${head() ? 'Tên, nhóm, ĐVT, giá, mã SAP… được ghi lên <b>danh mục hệ thống</b> (mọi máy dùng chung); tồn, lô, HSD giữ riêng ở nhà thuốc này.' : 'Bạn không phải Trưởng khoa: chỉ <b>tồn, lô, HSD, tồn tối thiểu</b> được cập nhật, tên / giá / ĐVT trong file được bỏ qua.'} Hệ thống tự tạo bản sao lưu trước khi nhập.</span></div>
         <div class="alert bad hidden" id="impErr" style="margin-top:12px"></div>`,
       foot: `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok ${ok.length ? '' : 'disabled'}>${icon('check', 's')} Nhập ${ok.length} dòng</button>`,
       onMount(el, close) {
         el.querySelector('[data-x]').onclick = () => close();
-        const btn = el.querySelector('[data-ok]'), errBox = el.querySelector('#impErr');
+        const btn = el.querySelector('[data-ok]'), errBox = el.querySelector('#impErr'), catSel = el.querySelector('#impCat');
+        const defCat = () => (catSel && CAT[catSel.value] ? catSel.value : 'otc');
+        if (catSel) catSel.onchange = () => el.querySelectorAll('[data-defcat]').forEach(t => { t.className = 'tag ' + defCat(); t.textContent = CAT[defCat()].short; });
         const has = (o, k) => o[k] !== undefined && o[k] !== null && String(o[k]).trim() !== '';
         // Thông tin gốc của 1 dòng (gộp với mặt hàng đã có: ô trống thì giữ giá trị cũ)
         const master = ({ o, units, exists, cat }) => {
           const p = exists || {}, sorted = sortUnits(units), st = VM.normalize(String(o.status || '')).replace(/\s+/g, '');
           return {
-            code: String(o.code).trim(), name: String(o.name).trim(), category: cat || p.category || 'other',
+            code: String(o.code).trim(), name: String(o.name).trim(), category: cat || p.category || (noCat ? defCat() : 'other'),
             strength: has(o, 'strength') ? String(o.strength).trim() : (p.strength || ''),
             store: (has(o, 'store') && storeFrom(o.store)) || p.store || 'Y001',
             sap: has(o, 'sap') ? String(o.sap).trim() : (p.sap || ''), gtin: has(o, 'gtin') ? String(o.gtin).replace(/\D/g, '') : (p.gtin || ''),

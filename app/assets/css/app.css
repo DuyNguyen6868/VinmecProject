@@ -518,19 +518,29 @@ details.more[open] summary{margin-bottom:4px}
 .scan-opt b{font-size:15.5px}
 .scan-opt small{color:var(--muted);font-size:12.5px;line-height:1.5}
 .scan-opt.busy{opacity:.6;pointer-events:none}
-/* Chọn sổ Ngoại trú / Nội trú trước khi quét (bắt buộc, không chọn sẵn) */
-.book-step{display:grid;gap:10px;margin-bottom:14px}
-.book-pick{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.book-pick button{display:flex;align-items:center;gap:10px;min-height:56px;padding:10px 14px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface);font:inherit;font-size:15.5px;font-weight:600;color:var(--ink);cursor:pointer;text-align:left}
-.book-pick button:hover,.book-pick button:focus-visible{border-color:var(--ac,var(--primary));box-shadow:0 0 0 3px var(--ac50,var(--primary-50));outline:none}
-.book-pick button.active{border-color:var(--ac,var(--primary));background:var(--ac50,var(--primary-50));box-shadow:inset 0 0 0 1px var(--ac,var(--primary))}
-.book-pick button small{display:block;font-weight:400;font-size:12px;color:var(--muted)}
-.book-pick button .bp-ck{margin-left:auto;color:var(--ac,var(--primary));visibility:hidden}
-.book-pick button.active .bp-ck{visibility:visible}
-.book-pick .kbd{flex:none;font-size:11px;font-weight:600;padding:1px 7px;border-radius:5px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted)}
-.book-pick.need button{border-color:var(--warning)}
-.scan-opts.locked{opacity:.42;pointer-events:none;filter:grayscale(.5)}
-@media (max-width:520px){.book-pick{grid-template-columns:1fr}}
+/* Sổ Ngoại trú / Nội trú theo file quyết toán (26/11/2026) – không còn bước chọn sổ bắt buộc trước khi quét */
+.qt-auto{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px;border-radius:12px;background:var(--success-50,#ecfdf3);color:var(--ink-2);font-size:13.5px;border:1px solid color-mix(in srgb,var(--success) 25%,transparent)}
+.qt-auto>svg{color:var(--success);flex:none}
+.qt-auto>span:first-of-type{flex:1;min-width:200px}
+.qt-auto.warn{background:var(--warning-50,#fffbeb);border-color:color-mix(in srgb,var(--warning) 30%,transparent)}
+.qt-auto.warn>svg{color:var(--warning)}
+.qt-auto .qa-r{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.seg.sm{padding:3px;gap:3px;border-radius:10px}
+.seg.sm button{min-height:30px;padding:0 10px;font-size:13px}
+.book-note{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);min-width:0;flex:1 1 260px}
+.book-note:empty{display:none}
+.book-note.ok{color:var(--success)}
+.book-note.warn{color:var(--warning)}
+.book-note svg{flex:none}
+.book-note span{min-width:0}
+#ivBook.need{box-shadow:0 0 0 2px var(--warning)}
+.qt-hint{display:flex;gap:6px;align-items:center;margin-top:10px}
+.btn.qt-need{border-color:var(--warning);color:var(--warning)}
+.btn .cnt{font-size:11px;font-weight:700;padding:0 7px;border-radius:999px;background:var(--ac50,var(--primary-50));color:var(--ac,var(--primary-700))}
+.bt-book{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.bt-book .pill{font-size:11.5px;padding:1px 8px}
+table.qf .t-title{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qf-book.need{box-shadow:0 0 0 2px var(--warning)}
 .so-ic{width:44px;height:44px;border-radius:12px;background:var(--primary-50);color:var(--primary);display:grid;place-items:center}
 .so-tag{align-self:flex-start;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--primary-100);color:var(--primary-700)}
 .so-tag.ok{background:var(--success-50);color:var(--success)}

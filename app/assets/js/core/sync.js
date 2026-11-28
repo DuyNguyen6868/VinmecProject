@@ -10,10 +10,10 @@
 'use strict';
 (function (VM) {
   const URL_ = 'api/sync', BASE = 'vmhub.sync', DEV = 'vmhub.device';
-  const ARR = ['sales', 'loans', 'invoices', 'products', 'audit'];
+  const ARR = ['sales', 'loans', 'invoices', 'settlements', 'products', 'audit'];
   const LOCAL_SETTINGS = ['counter', 'ai']; // mỗi máy một mã quầy riêng; AI chọn theo máy
   const UNION = { loans: ['returns', 'edits'], invoices: ['history'] };
-  const ORDER = ['products', 'settings', 'seq', 'sales', 'loans', 'invoices', 'audit'];
+  const ORDER = ['products', 'settings', 'seq', 'sales', 'loans', 'settlements', 'invoices', 'audit'];
   const EVERY = 15e3, SOON = 1500, CHUNK = 300, CHUNK_BYTES = 1.8e6;
   const ID = /^[A-Za-z0-9_.:-]{1,120}$/;
   const S = () => VM.store.state;

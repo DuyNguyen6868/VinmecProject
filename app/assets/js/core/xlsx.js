@@ -58,8 +58,8 @@
   }
   const exportXlsx = (sheets, filename) => { VM.download(workbook(sheets), filename); if (VM.ui && VM.ui.done) VM.ui.done('Đã xuất file Excel', filename); };
 
-  /** Returns rows (array of arrays) of the first sheet. */
-  async function readXlsx(file) {
+  /** Returns rows (array of arrays) of the first sheet; all = true → [{ name, rows }] of every sheet (file quyết toán: mỗi sổ một sheet). */
+  async function readXlsx(file, all = false) {
     const bytes = await file.arrayBuffer(), view = new DataView(bytes), dec = new TextDecoder();
     const u16 = i => view.getUint16(i, true), u32 = i => view.getUint32(i, true);
     let end = bytes.byteLength - 22;
@@ -88,15 +88,30 @@
       return doc;
     }
     const wb = await xml('xl/workbook.xml'), rels = await xml('xl/_rels/workbook.xml.rels');
-    const sheet = wb?.getElementsByTagNameNS('*', 'sheet')[0];
-    const key = sheet?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
-    const target = Array.from(rels?.getElementsByTagNameNS('*', 'Relationship') || []).find(r => r.getAttribute('Id') === key)?.getAttribute('Target');
-    const doc = target && await xml(target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, ''));
-    if (!doc) throw Error('Không tìm thấy trang tính đầu tiên.');
+    const relList = Array.from(rels?.getElementsByTagNameNS('*', 'Relationship') || []);
+    const sheetDoc = async sheet => {
+      const key = sheet?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+      const target = relList.find(r => r.getAttribute('Id') === key)?.getAttribute('Target');
+      return target && await xml(target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, ''));
+    };
+    const sheets = Array.from(wb?.getElementsByTagNameNS('*', 'sheet') || []);
     const ss = await xml('xl/sharedStrings.xml');
     const shared = Array.from(ss?.getElementsByTagNameNS('*', 'si') || [], c => c.textContent);
-    return Array.from(doc.getElementsByTagNameNS('*', 'row'), r => {
+    if (all) {
+      const out = [];
+      for (const sh of sheets) { const doc = await sheetDoc(sh); if (doc) out.push({ name: sh.getAttribute('name') || '', rows: rowsOf(doc, shared) }); }
+      if (!out.length) throw Error('Không tìm thấy trang tính nào.');
+      return out;
+    }
+    const doc = await sheetDoc(sheets[0]);
+    if (!doc) throw Error('Không tìm thấy trang tính đầu tiên.');
+    return rowsOf(doc, shared);
+  }
+  function rowsOf(doc, shared) {
+    // row.line = số dòng thật trong Excel (dòng trống bị bỏ khỏi danh sách nhưng báo lỗi vẫn đúng "Dòng N")
+    return Array.from(doc.getElementsByTagNameNS('*', 'row'), (r, idx) => {
       const row = [];
+      row.line = +r.getAttribute('r') || idx + 1;
       for (const c of r.getElementsByTagNameNS('*', 'c')) {
         let col = 0;
         for (const ch of (c.getAttribute('r') || 'A').match(/^[A-Z]+/)[0]) col = col * 26 + ch.charCodeAt(0) - 64;
@@ -117,10 +132,10 @@
       if (q) { if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
       else if (ch === '"') q = true;
       else if (ch === sep) { row.push(cur); cur = ''; }
-      else if (ch === '\n') { row.push(cur.replace(/\r$/, '')); rows.push(row); row = []; cur = ''; }
+      else if (ch === '\n') { row.push(cur.replace(/\r$/, '')); row.line = rows.length + 1; rows.push(row); row = []; cur = ''; }
       else cur += ch;
     }
-    if (cur || row.length) { row.push(cur); rows.push(row); }
+    if (cur || row.length) { row.push(cur); row.line = rows.length + 1; rows.push(row); }
     return rows.filter(r => r.some(v => String(v).trim() !== ''));
   }
 
@@ -128,6 +143,11 @@
     if (/\.csv$/i.test(file.name)) return parseCSV((await file.text()).replace(/^﻿/, ''));
     return readXlsx(file);
   }
+  /** Mọi sheet: [{ name, rows }]. CSV = 1 sheet, tên sheet để trống. */
+  async function readSheets(file) {
+    if (/\.csv$/i.test(file.name)) return [{ name: '', rows: parseCSV((await file.text()).replace(/^﻿/, '')) }];
+    return readXlsx(file, true);
+  }
 
-  VM.xlsx = { workbook, exportXlsx, readXlsx, readTable, parseCSV };
+  VM.xlsx = { workbook, exportXlsx, readXlsx, readTable, readSheets, parseCSV };
 })(window.VM);
