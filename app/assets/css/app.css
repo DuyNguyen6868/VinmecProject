@@ -569,6 +569,8 @@ table.qf .t-title{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-s
 .lc-empty .lc-up{margin-top:6px}
 .lc-file{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:var(--info-50)}
 .lc-file>svg{color:var(--info);flex:none}
+.lc-fn .lc-shared{color:var(--success);display:flex;align-items:center;gap:4px;margin-top:3px;white-space:normal}
+.lc-shared svg{flex:none}
 .lc-fn{flex:1;min-width:0}
 .lc-fn .t-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
 .lc-fn .t-sub{font-size:12px;color:var(--muted)}

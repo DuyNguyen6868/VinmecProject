@@ -430,5 +430,7 @@
     return at ? { level: 'ok', title: 'Đã đồng bộ', sub: 'Lúc ' + t } : { level: 'idle', title: 'Đồng bộ', sub: 'Đang chờ…' };
   }
 
-  VM.sync = { start, run, soon, flush, rejoin, status, asleep: () => started && asleep(), IDLE, onChange: f => listeners.push(f), device, _hash: H };
+  /** Máy này chưa tải xong lần nào từ máy chủ (vừa đăng nhập trên máy mới / sau khi đặt lại) và đang / sắp tải → dữ liệu chung (VD danh mục thuốc vay) chưa về kịp */
+  const pulling = () => canRun() && !(info.at || (readBase() || {}).at) && info.level !== 'bad' && info.level !== 'warn';
+  VM.sync = { start, run, soon, flush, rejoin, status, pulling, asleep: () => started && asleep(), IDLE, onChange: f => listeners.push(f), device, _hash: H };
 })(window.VM);

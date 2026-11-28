@@ -90,12 +90,15 @@
     return () => document.removeEventListener('keydown', key);
   }
 
+  // Đồng bộ xong (kể cả khi không có gì mới) → nút Danh mục vay bỏ trạng thái "đang tải"
+  if (VM.sync && VM.sync.onChange) VM.sync.onChange(() => paintCat());
   function paintCat() {
     const b = $('#lCat'); if (!b) return;
-    const i = VM.loanCat.info();
-    $('#lCatN').textContent = i ? VM.num(i.n) : '';
-    b.classList.toggle('need', !i);
-    b.title = i ? `Danh mục thuốc vay: ${i.file} · ${VM.num(i.n)} thuốc` : 'Chưa có danh mục thuốc vay – bấm để tải file (Mã thuốc · Tên thuốc · ĐVT)';
+    const i = VM.loanCat.info(), w = !i && VM.loanCat.waiting();
+    $('#lCatN').textContent = i ? VM.num(i.n) : w ? '…' : '';
+    b.classList.toggle('need', !i && !w);
+    b.title = i ? `Danh mục thuốc vay: ${i.file} · ${VM.num(i.n)} thuốc – đã lưu trên hệ thống, mọi máy tự nhận`
+      : w ? 'Đang tải danh mục thuốc vay từ máy chủ…' : 'Chưa có danh mục thuốc vay – bấm để tải file (Mã thuốc · Tên thuốc · ĐVT)';
   }
 
   function inTab(v) {
@@ -269,7 +272,7 @@
           <div class="input-icon scan-in">${icon('scan')}<input class="input" id="lItem" autocomplete="off" placeholder="Quét mã QR hoặc nhập tên thuốc"></div>
           <button class="btn icon" id="lScan" title="Quét bằng camera" aria-label="Quét bằng camera">${icon('qr')}</button>
         </div>
-        <div class="muted small nl-src">${(i => i ? `Tìm trong <b>danh mục thuốc vay</b> (${VM.num(i.n)} thuốc) và danh mục hàng.` : `Chưa có danh mục thuốc vay – <button type="button" class="linkbtn" id="nlCat">tải file danh mục</button> để quét / tìm đủ thuốc của kho.`)(VM.loanCat.info())} Quét xong sẽ hỏi số lượng; quét lại cùng thuốc (cùng lô) thì cộng dồn.</div>
+        <div class="muted small nl-src">${(i => i ? `Tìm trong <b>danh mục thuốc vay</b> (${VM.num(i.n)} thuốc) và danh mục hàng.` : VM.loanCat.waiting() ? 'Đang tải danh mục thuốc vay từ máy chủ…' : `Chưa có danh mục thuốc vay – <button type="button" class="linkbtn" id="nlCat">tải file danh mục</button> để quét / tìm đủ thuốc của kho.`)(VM.loanCat.info())} Quét xong sẽ hỏi số lượng; quét lại cùng thuốc (cùng lô) thì cộng dồn.</div>
       </div>
       <div class="nl-sec nl-qty hidden" id="nlQty" aria-live="polite"></div>
       <div class="nl-list" id="nlList">

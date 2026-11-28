@@ -155,8 +155,13 @@
   // ---------- hộp "Danh mục thuốc vay" ----------
   const ACCEPT = '.xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv';
   const LIST_MAX = 60;
+  /** Chưa có danh mục trên máy nhưng máy chưa tải xong dữ liệu từ máy chủ → đang về, đừng bắt tải file lại */
+  const waiting = () => !info() && !!(VM.sync && VM.sync.pulling && VM.sync.pulling());
+
   function open(onDone) {
     const can = VM.store.can('loans'), E = VM.esc, I = VM.icon;
+    // Danh mục tải 1 lần là lên máy chủ, mọi máy cùng cơ sở tự nhận → mở hộp thì hỏi máy chủ ngay để có bản mới nhất (máy khác vừa thay file)
+    if (VM.sync && VM.sync.run) VM.sync.run();
     VM.ui.modal({
       title: 'Danh mục thuốc vay', ic: 'layers', size: 'lg',
       sub: 'Danh mục đầy đủ các thuốc dùng khi tạo mã vay – riêng với danh mục hàng bán lẻ. App lấy 3 cột: Mã thuốc · Tên thuốc · Đơn vị tính.',
@@ -177,15 +182,21 @@
         };
         const paintCur = () => {
           const i = info(), box = q('#lcCur');
-          if (!i) {
+          if (!box) return;
+          if (!i && waiting()) {
+            box.innerHTML = `<div class="lc-empty">${I('refresh', 'l')}<b>Đang tải danh mục thuốc vay từ máy chủ…</b>
+                <span>Danh mục đã tải lên ở máy khác sẽ tự về máy này sau vài giây – không cần tải file lại.</span></div>`;
+          } else if (!i) {
+            const st = VM.sync && VM.sync.status ? VM.sync.status() : null, off = st && (st.level === 'warn' || st.level === 'bad');
             box.innerHTML = `<div class="lc-empty">${I('layers', 'l')}<b>Chưa có danh mục thuốc vay</b>
-                <span>Tải file Excel / CSV có các cột <b>Mã thuốc · Tên thuốc · Đơn vị tính</b>. Cột khác (VD “Đã có mã QR”) được bỏ qua.<br>Tải 1 lần là mọi máy cùng cơ sở đều có.</span>${upBtn('Tải file danh mục')}</div>`;
+                <span>Tải file Excel / CSV có các cột <b>Mã thuốc · Tên thuốc · Đơn vị tính</b>. Cột khác (VD “Đã có mã QR”) được bỏ qua.<br>Tải 1 lần là lưu lên hệ thống – mọi máy cùng cơ sở tự có, chỉ cần tải lại khi danh mục thay đổi.${off ? `<br><b>Chưa kết nối được máy chủ</b> (${E(st.title)}) – nếu đã tải ở máy khác, danh mục sẽ tự về khi có mạng.` : ''}</span>${upBtn('Tải file danh mục')}</div>`;
           } else {
             const linked = items().filter(c => productOf(c)).length;
             box.innerHTML = `<div class="lc-file">${I('sheet', 's')}<div class="lc-fn"><div class="t-title" title="${E(i.file)}">${E(i.file)}</div>
-                <div class="t-sub">${i.sheet ? `sheet ${E(i.sheet)} · ` : ''}<b>${VM.num(i.n)}</b> thuốc · ${VM.num(linked)} trùng mã Danh mục hàng · ${VM.fmtDT(i.at)}${i.by ? ' · ' + E(i.by) : ''}</div></div>
+                <div class="t-sub">${i.sheet ? `sheet ${E(i.sheet)} · ` : ''}<b>${VM.num(i.n)}</b> thuốc · ${VM.num(linked)} trùng mã Danh mục hàng · ${VM.fmtDT(i.at)}${i.by ? ' · ' + E(i.by) : ''}</div>
+                <div class="t-sub lc-shared">${I('check', 's')} Đã lưu trên hệ thống – mọi máy cùng cơ sở tự nhận. Chỉ tải file mới khi danh mục thay đổi.</div></div>
                 ${can ? `<button class="btn ghost icon sm" id="lcDel" title="Bỏ danh mục thuốc vay" aria-label="Bỏ danh mục thuốc vay">${I('trash', 's')}</button>` : ''}</div>
-              <div class="lc-bar"><div class="input-icon grow">${I('search')}<input class="input" id="lcQ" type="search" placeholder="Tìm tên / mã thuốc trong danh mục vay" value="${E(term)}"></div>${upBtn('Tải file mới')}</div>
+              <div class="lc-bar"><div class="input-icon grow">${I('search')}<input class="input" id="lcQ" type="search" placeholder="Tìm tên / mã thuốc trong danh mục vay" value="${E(term)}"></div>${upBtn('Thay bằng file mới')}</div>
               <div id="lcList"></div>`;
             q('#lcQ').oninput = VM.debounce(() => { term = q('#lcQ').value; paintList(); }, 120);
             paintList();
@@ -205,6 +216,12 @@
             setTimeout(() => { const t = q('#lcPrev'); if (t && t.scrollIntoView) t.scrollIntoView({ block: 'nearest' }); }, 0);
           };
         };
+        let lastN = info() ? info().n + '|' + info().at : '';
+        if (VM.sync && VM.sync.onChange) VM.sync.onChange(() => {
+          if (!el.isConnected) return;
+          const i = info(), k = i ? i.n + '|' + i.at : '';
+          if (k !== lastN || !i) { lastN = k; paintCur(); if (prev) paintPrev(); }
+        });
         const paintPrev = () => {
           const box = q('#lcPrev'), ok = prev && prev.rows.length;
           q('[data-save]').classList.toggle('hidden', !ok);
@@ -236,5 +253,5 @@
     });
   }
 
-  VM.loanCat = { readFile, parseSheet, save, remove, info, items, find, forProduct, productOf, scan, search, open };
+  VM.loanCat = { readFile, parseSheet, save, remove, info, items, find, forProduct, productOf, scan, search, open, waiting };
 })(window.VM);
