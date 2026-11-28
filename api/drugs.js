@@ -3,6 +3,8 @@
 //   POST { action: 'create', drug }           → { drug }                           (cần quyền catalog_edit – mặc định Trưởng khoa + Quản trị)
 //   POST { action: 'update', id, version, drug } → { drug }   409 nếu người khác vừa sửa (cần catalog_edit)
 //   POST { action: 'bulk', drugs: [...] }     → { created, updated, drugs }        (cần catalog_edit; nhập Excel / đưa danh mục có sẵn lên)
+//   POST { action: 'delete', ids: [...] }     → { deleted }                         (cần catalog_edit; xóa hẳn khỏi danh mục chung, ≤ 1000 thuốc / lần)
+// GET kèm deleted: [id thuốc đã xóa] (lấy từ drug_log) → máy nào còn mặt hàng nối với thuốc đó thì tự bỏ.
 // Chỉ lưu thông tin gốc của thuốc (mã, tên, nhóm, ĐVT, giá…). Tồn kho, số lô, HSD là của từng nhà thuốc, không lưu ở đây.
 import { json, fail, check } from './_lib.js';
 import { db, now, newId } from './_db.js';
@@ -94,7 +96,11 @@ async function gtinTaken(d, gtin, exceptId) {
 export async function GET(req) {
   const r = await requireUser(req);
   if (r.res) return r.res;
-  try { return json({ drugs: await loadAll(await db()), at: now() }); }
+  try {
+    const d = await db();
+    const del = await d.all(`SELECT DISTINCT drug_id FROM drug_log WHERE action = 'delete' AND drug_id NOT IN (SELECT id FROM drugs)`);
+    return json({ drugs: await loadAll(d), deleted: del.map(x => x.drug_id), at: now() });
+  }
   catch (e) { console.error('drugs', e); return fail(e.status || 500, e.status ? e.message : 'Không đọc được danh mục thuốc.'); }
 }
 
@@ -156,6 +162,26 @@ export async function POST(req) {
       if (ops.length) await d.tx(ops);
       const out = await loadAll(d), want = new Set(ids);
       return json({ created, updated, drugs: out.filter(x => want.has(x.id)) });
+    }
+    if (body.action === 'delete') {
+      const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(x => String(x || '')).filter(x => /^d_[A-Za-z0-9_-]{1,40}$/.test(x)))];
+      if (!ids.length) return fail(400, 'Không có thuốc nào.');
+      if (ids.length > MAX_BULK) return fail(413, `Tối đa ${MAX_BULK} thuốc mỗi lần.`);
+      const ph = ids.map((_, i) => '$' + (i + 1)).join(', ');
+      const rows = await d.all(`SELECT id, code, name FROM drugs WHERE id IN (${ph})`, ids);
+      if (!rows.length) return json({ deleted: 0 }); // đã bị xóa từ trước (máy khác) – coi như xong
+      const got = rows.map(x => x.id), gp = got.map((_, i) => '$' + (i + 1)).join(', ');
+      const logP = [], logV = rows.map((x, i) => {
+        logP.push(newId('g_'), x.id, x.code, 'delete', t, user.id, user.name, user.facility, String(x.name || '').slice(0, 500));
+        return '(' + Array.from({ length: 9 }, (_, j) => '$' + (i * 9 + j + 1)).join(', ') + ')';
+      });
+      const ops = [
+        [`DELETE FROM drug_units WHERE drug_id IN (${gp})`, got],
+        [`DELETE FROM drugs WHERE id IN (${gp})`, got],
+        [`INSERT INTO drug_log (id, drug_id, code, action, at, user_id, user_name, facility, detail) VALUES ${logV.join(', ')}`, logP],
+      ];
+      await d.tx(ops);
+      return json({ deleted: rows.length });
     }
     return fail(400, 'Thao tác không hợp lệ.');
   } catch (e) {

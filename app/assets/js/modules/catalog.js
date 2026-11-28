@@ -1,4 +1,4 @@
-/* Danh mục hàng – thêm/sửa/ngừng bán, quy đổi ĐVT, điều chỉnh tồn, nhập/xuất Excel.
+/* Danh mục hàng – thêm/sửa/ngừng bán/xóa, quy đổi ĐVT, điều chỉnh tồn, nhập/xuất Excel.
    Thông tin gốc của thuốc (mã, tên, nhóm, ĐVT, giá, mã SAP…) nằm ở danh mục hệ thống (VM.drugs, máy chủ): chỉ Trưởng khoa thêm / sửa.
    Mọi dược sĩ vẫn điều chỉnh được tồn kho, số lô, HSD, tồn tối thiểu của nhà thuốc mình. */
 'use strict';
@@ -8,6 +8,7 @@
   const CAT = VM.store.CATEGORIES;
   const f = { q: '', cat: '', state: 'active' };
   let bar = null;
+  const sel = new Set(); // mặt hàng đang chọn (Trưởng khoa: xóa / đưa lên hệ thống)
   const head = () => VM.drugs.isHead();
   const ONLY_HEAD = 'Chỉ Trưởng khoa được thêm thuốc mới vào danh mục hệ thống';
   const LOCAL_NAMES = ['expiry', 'lot', 'minStock']; // dược sĩ sửa được (riêng nhà thuốc này)
@@ -87,12 +88,13 @@
       <button class="btn hide-m" id="impBtn">${icon('upload')}<span class="label">Nhập Excel</span></button>
       <button class="btn" id="expBtn">${icon('download')}<span class="label">Xuất Excel</span></button>
       <button class="btn primary" id="addBtn" ${head() ? '' : `disabled title="${esc(ONLY_HEAD)}"`}>${icon('plus')}<span class="label">Thêm mặt hàng</span></button>`;
-    view.innerHTML = `<div id="cSys"></div><div class="card ct-card">
+    view.innerHTML = `<div class="card ct-card">
         <div class="toolbar">
           <div class="input-icon grow">${icon('search')}<input class="input" id="cQ" type="search" placeholder="Tên, hàm lượng, mã hàng, mã SAP, mã vạch…" value="${esc(f.q)}"></div>
           <div class="seg" id="cState"><button data-s="active">Đang bán</button><button data-s="alert">${icon('alert', 's')}Cần chú ý</button><button data-s="inactive">Ngừng bán</button><button data-s="all">Tất cả</button></div>
         </div>
         <div class="ct-bar" id="cBar"></div>
+        <div class="ct-bulk" id="cBulk"></div>
         <div class="table-wrap" id="cTable"></div></div>`;
     $('#cQ').oninput = VM.debounce(() => { f.q = $('#cQ').value; draw(); }, 150);
     $$('#cState [data-s]').forEach(b => b.onclick = () => { f.state = b.dataset.s; draw(); });
@@ -109,22 +111,28 @@
     draw();
   }
 
-  // Mặt hàng chỉ có trên máy này (dữ liệu cũ / dữ liệu mẫu): Trưởng khoa đưa lên danh mục hệ thống, người khác chỉ thấy thông báo
-  function drawSys() {
-    const box = $('#cSys');
+  // Thanh "Đã chọn N" (chỉ Trưởng khoa): xóa mặt hàng, đưa mặt hàng chỉ có trên máy này lên danh mục hệ thống
+  function drawBulk() {
+    const box = $('#cBulk');
     if (!box) return;
-    const n = VM.drugs.localOnly().length;
-    if (!n) { box.innerHTML = ''; return; }
-    box.innerHTML = `<div class="alert ${head() ? 'warn' : 'info'}" style="margin-bottom:12px">${icon('info', 's')}<div style="flex:1"><b>${num(n)} mặt hàng chỉ có trên máy này</b>, chưa có trong danh mục thuốc chung của hệ thống. ${head() ? 'Đưa lên để mọi máy, mọi dược sĩ dùng chung (tồn kho / lô / HSD vẫn giữ riêng ở máy này).' : 'Trưởng khoa cần đưa các mặt hàng này lên danh mục hệ thống.'}</div>${head() ? `<button class="btn primary sm" id="cPush">${icon('upload', 's')} Đưa lên hệ thống</button>` : ''}</div>`;
-    const b = $('#cPush');
-    if (b) b.onclick = pushLocal;
+    const picked = S().products.filter(p => sel.has(p.id));
+    if (!head() || !picked.length) { box.innerHTML = ''; return; }
+    const local = picked.filter(p => !p.drugId).length;
+    box.innerHTML = `<span class="muted small">Đã chọn <b>${num(picked.length)}</b> mặt hàng</span>
+      ${local ? `<button class="btn sm" id="cPush" title="Mặt hàng chỉ có trên máy này, chưa có trong danh mục thuốc chung">${icon('upload', 's')} Đưa ${num(local)} lên hệ thống</button>` : ''}
+      <button class="btn danger sm" id="cDel">${icon('trash', 's')} Xóa ${num(picked.length)} mặt hàng</button>
+      <button class="btn ghost sm" id="cUnsel">Bỏ chọn</button>`;
+    $('#cDel').onclick = () => removeProducts(picked);
+    $('#cUnsel').onclick = () => { sel.clear(); draw(); };
+    const pb = $('#cPush');
+    if (pb) pb.onclick = () => pushLocal(picked.filter(p => !p.drugId));
   }
-  async function pushLocal() {
+  async function pushLocal(picked) {
     const b = $('#cPush');
     if (b) b.disabled = true;
     await VM.drugs.sync(); // khớp trước theo mã với danh mục đã có trên máy chủ, tránh ghi đè bản mới hơn bằng dữ liệu cũ trên máy
-    const list = VM.drugs.localOnly();
-    if (!list.length) { drawSys(); return; }
+    const list = picked.filter(p => !p.drugId && S().products.includes(p));
+    if (!list.length) { draw(); return; }
     const ok = await VM.ui.confirm({ title: 'Đưa lên danh mục hệ thống', message: `Thêm ${list.length} mặt hàng trên máy này vào danh mục thuốc chung. Mọi cơ sở, mọi dược sĩ sẽ thấy các thuốc này.`, ok: 'Đưa lên' });
     if (!ok) { if (b) b.disabled = false; return; }
     const r = await VM.drugs.bulk(list);
@@ -134,15 +142,46 @@
     draw();
   }
 
+  // Xóa hẳn mặt hàng (chỉ Trưởng khoa). Thao tác nguy hiểm: gõ XOA + tạo bản sao lưu trước.
+  // Đơn bán / sổ vay / hóa đơn đã ghi vẫn giữ tên, mã, ĐVT của thuốc (chép sẵn trong từng bản ghi).
+  async function removeProducts(list) {
+    if (!head()) { VM.ui.toast('Chỉ Trưởng khoa được xóa mặt hàng khỏi danh mục', 'warn'); return; }
+    list = list.filter(p => S().products.includes(p));
+    if (!list.length) return;
+    const onSys = list.filter(p => p.drugId).length, stock = list.filter(p => p.stock > 0).length;
+    const names = list.slice(0, 5).map(p => '<li>' + esc(p.name) + '</li>').join('') + (list.length > 5 ? `<li>… và ${num(list.length - 5)} mặt hàng khác</li>` : '');
+    const v = await VM.ui.confirm({
+      title: `Xóa ${num(list.length)} mặt hàng?`, danger: true, ok: 'Xóa mặt hàng', ic: 'trash',
+      message: `<ul style="margin:0 0 10px;padding-left:20px">${names}</ul>
+        ${onSys ? `<b>${num(onSys)}</b> thuốc thuộc <b>danh mục hệ thống</b>: xóa là mọi cơ sở, mọi máy đều mất thuốc này (kể cả giá, ĐVT, mã SAP).<br>` : ''}
+        ${stock ? `<b>${num(stock)}</b> mặt hàng <b>đang còn tồn</b> ở nhà thuốc này.<br>` : ''}
+        Đơn bán, sổ vay, hóa đơn đã ghi vẫn giữ nguyên tên thuốc. Muốn dùng lại thì thêm / nhập Excel lại.<br><br>Gõ <b>XOA</b> để xác nhận.`,
+      input: { label: 'Gõ XOA', required: true },
+    });
+    if (!v) return;
+    if (VM.normalize(v) !== 'xoa') { VM.ui.toast('Chưa gõ đúng “XOA” – đã hủy', 'warn'); return; }
+    await VM.backup.snapshot('Trước khi xóa mặt hàng');
+    const r = await VM.drugs.remove(list);
+    list.forEach(p => sel.delete(p.id));
+    if (r.removed) {
+      VM.store.log('Xóa mặt hàng', 'Danh mục', `${r.removed} mặt hàng: ` + list.slice(0, 20).map(p => p.code).join(', ') + (list.length > 20 ? '…' : ''));
+      VM.store.save('product');
+    }
+    draw();
+    if (!r.ok) VM.ui.toast(r.error + (r.removed ? ` Đã xóa trước đó ${r.removed} mặt hàng.` : ''), 'bad', 8000);
+    else VM.ui.done('Đã xóa khỏi danh mục', `${num(r.removed)} mặt hàng`);
+  }
+
   function draw() {
     $$('#cState [data-s]').forEach(b => b.classList.toggle('active', b.dataset.s === f.state));
     if (bar) bar.refresh();
-    drawSys();
-    const l = list();
+    [...sel].forEach(id => { if (!VM.store.product(id)) sel.delete(id); });
+    drawBulk();
+    const l = list(), canSel = head();
     if (!l.length) { $('#cTable').innerHTML = VM.ui.empty('package', 'Không có mặt hàng', f.cat ? `Nhóm “${esc(CAT[f.cat].label)}” chưa có mặt hàng phù hợp.` : head() ? 'Thêm mặt hàng mới hoặc nhập từ file Excel.' : 'Danh mục thuốc do Trưởng khoa thêm.', head() ? `<button class="btn primary" onclick="VM.catalog.openEditor()">${icon('plus', 's')} Thêm mặt hàng</button>` : ''); return; }
     const warnDays = S().settings.expiryWarnDays;
-    $('#cTable').innerHTML = `<table class="t ct"><thead><tr>
-        <th class="ct-code">Mã hàng</th><th class="ct-name">Tên hàng</th><th class="ct-cat">Nhóm</th><th class="ct-str xd">Hàm lượng</th><th class="ct-kho xd">Kho</th>
+    $('#cTable').innerHTML = `<table class="t ct${canSel ? ' sel' : ''}"><thead><tr>
+        ${canSel ? '<th class="ct-sel"><input type="checkbox" id="cAll" aria-label="Chọn tất cả"></th>' : ''}<th class="ct-code">Mã hàng</th><th class="ct-name">Tên hàng</th><th class="ct-cat">Nhóm</th><th class="ct-str xd">Hàm lượng</th><th class="ct-kho xd">Kho</th>
         <th class="ct-unit">ĐVT</th><th class="ct-price num">Giá bán</th><th class="ct-stock num">Tồn</th><th class="ct-exp">Hạn dùng</th><th class="ct-lot xd">Số lô</th><th class="ct-act"><span class="sr-only">Thao tác</span></th></tr></thead><tbody>
       ${l.map(p => {
         const iss = VM.store.productIssue(p), u = defUnit(p), d = VM.daysUntil(p.expiry), base = VM.store.baseUnit(p);
@@ -152,7 +191,8 @@
         const tip = [p.name, p.strength, p.ingredient && 'Hoạt chất: ' + p.ingredient, p.sap && 'SAP ' + p.sap, p.gtin && 'Mã vạch ' + p.gtin, iss && iss.text].filter(Boolean).join(' · ');
         const stockHtml = out ? `<span class="qchip bad">${icon('x', 's')}Hết hàng</span>` : low ? `<span class="qchip warn">${icon('alert', 's')}${stockIn(p, u)}</span>` : `<b>${stockIn(p, u)}</b>`;
         const expHtml = expBad ? `<span class="qchip bad">${icon('x', 's')}${VM.fmtDate(p.expiry)}</span>` : expWarn ? `<span class="qchip warn">${icon('clock', 's')}${VM.fmtDate(p.expiry)}</span>` : VM.fmtDate(p.expiry);
-        return `<tr class="${!p.active ? 'off' : iss ? 'iss-' + iss.level : ''}" data-id="${p.id}">
+        return `<tr class="${!p.active ? 'off' : iss ? 'iss-' + iss.level : ''}${sel.has(p.id) ? ' picked' : ''}" data-id="${p.id}">
+          ${canSel ? `<td class="ct-sel"><input type="checkbox" data-sel="${p.id}" ${sel.has(p.id) ? 'checked' : ''} aria-label="Chọn ${esc(p.name)}"></td>` : ''}
           <td class="ct-code mono" title="${esc(p.sap ? 'Mã SAP ' + p.sap : '')}">${esc(p.code)}</td>
           <td class="ct-name" title="${esc(tip)}">${p.active ? '' : '<span class="tag mute">Ngừng bán</span>'}<b>${esc(p.name)}</b></td>
           <td class="ct-cat"><span class="tag ${p.category}" title="${esc(VM.store.catOf(p).label)}">${esc(VM.store.catOf(p).short)}</span></td>
@@ -169,6 +209,15 @@
     $$('#cTable [data-edit]').forEach(b => b.onclick = e => { e.stopPropagation(); openEditor(b.dataset.edit); });
     $$('#cTable [data-adj]').forEach(b => b.onclick = e => { e.stopPropagation(); adjustStock(b.dataset.adj); });
     $$('#cTable tr[data-id]').forEach(tr => tr.ondblclick = () => openEditor(tr.dataset.id));
+    $$('#cTable [data-sel]').forEach(c => { c.ondblclick = e => e.stopPropagation(); c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); draw(); }; });
+    // Ô "chọn tất cả": chọn mọi mặt hàng đang hiện (theo bộ lọc / nhóm / ô tìm); bấm lại thì bỏ chọn hết
+    const all = $('#cAll'), on = l.filter(p => sel.has(p.id)).length;
+    if (all) {
+      all.checked = on === l.length;
+      all.indeterminate = on > 0 && on < l.length;
+      all.title = all.checked ? 'Bỏ chọn tất cả' : `Chọn ${l.length} mặt hàng đang hiện (chọn “Tất cả” ở trên để gồm cả hàng ngừng bán)`;
+      all.onchange = () => { const pick = on < l.length; l.forEach(p => pick ? sel.add(p.id) : sel.delete(p.id)); draw(); };
+    }
   }
 
   function unitRow(u = { name: '', factor: '', price: '' }) {
@@ -207,8 +256,10 @@
             <label class="check c4"><input type="checkbox" name="active" ${d.active ? 'checked' : ''}> Đang bán (hiện ở màn Bán hàng)</label>
           </div></details>
       </div><div class="alert bad hidden" id="pErr" style="margin-top:12px"></div>`,
-      foot: `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('check', 's')} Lưu mặt hàng</button>`,
+      foot: `${p && !lock ? `<button class="btn danger" data-del style="margin-right:auto">${icon('trash', 's')} Xóa mặt hàng</button>` : ''}<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('check', 's')} Lưu mặt hàng</button>`,
       onMount(el, close) {
+        const delB = el.querySelector('[data-del]');
+        if (delB) delB.onclick = () => { close(); setTimeout(() => removeProducts([p]), 0); };
         const adjB = el.querySelector('#pAdj');
         if (adjB) adjB.onclick = () => { close(); setTimeout(() => adjustStock(p.id), 0); };
         const rows = el.querySelector('#uRows'), defSel = el.querySelector('#defUnit'), unitIn = el.querySelector('#pUnit');
@@ -462,7 +513,7 @@
     });
   }
 
-  VM.catalog = { openEditor, catFrom, storeFrom, parseRow, HEAD };
+  VM.catalog = { openEditor, removeProducts, catFrom, storeFrom, parseRow, HEAD };
   VM.ui.register({ id: 'catalog', title: 'Danh mục hàng', group: 'retail', icon: 'package', perm: 'catalog', render, detail: true,
     badge: () => { const n = S().products.filter(p => p.active && VM.store.productIssue(p) && VM.store.productIssue(p).level === 'bad').length; return { n, title: n + ' mặt hàng hết hàng/hết hạn' }; },
     tour: () => [

@@ -1,8 +1,9 @@
 /* File quyết toán → tự xác định hóa đơn thuộc sổ Ngoại trú (OPD) hay Nội trú (IPD).
    Góp ý của khoa (26/11/2026): dược sĩ không tự chọn sổ trước khi quét nữa – sổ dựa vào file quyết toán.
    Khoa có MỖI SỔ MỘT FILE (hoặc một sheet): file / sheet quyết toán Ngoại trú và Nội trú tách riêng.
-   - Nhập file (.xlsx nhiều sheet hoặc .csv): mỗi sheet = 1 bản ghi state.settlements (sổ đoán theo tên sheet, rồi tên file;
-     không đoán được thì dược sĩ chọn). Cột đọc theo tiêu đề (Khaosat §4.5): Ngày dự trù · Số PR · Mã OH · NCC · Tên thuốc · ĐVT ·
+   - Hộp "File quyết toán" có 2 ô riêng: Sổ Ngoại trú (OPD) và Sổ Nội trú (IPD) (góp ý của khoa 28/11/2026). Nhập file vào ô nào
+     thì file mang sổ đó (tên file / sheet ghi sổ kia → nhắc kiểm tra lại). File mới thay file cũ cùng sổ, trừ khi tick "giữ cả file cũ".
+     Mỗi sheet (.xlsx nhiều sheet hoặc .csv) = 1 bản ghi state.settlements. Cột đọc theo tiêu đề (Khaosat §4.5): Ngày dự trù · Số PR · Mã OH · NCC · Tên thuốc · ĐVT ·
      SL dự trù · SL đã về · Hàng chưa về · Ngày hàng về · Số hóa đơn …
    - match(hóa đơn): khớp SỐ HÓA ĐƠN (bỏ số 0 đầu) trước; không có thì khớp từng DÒNG HÀNG (mã OH / tên thuốc, cùng NCC).
      Sổ có điểm cao rõ ràng → trả về { book, file, sheet, by, hits, of }. Không khớp / hai sổ ngang nhau → null (app hỏi dược sĩ).
@@ -78,10 +79,20 @@
   const keyOf = (file, sheet) => words(file) + '|' + words(sheet);
   function hash(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = (Math.imul(h, 33) ^ str.charCodeAt(i)) >>> 0; return h.toString(36); }
   const PART_BYTES = 180000; // máy chủ nhận ≤ 300 KB / bản ghi → sheet lớn chia nhiều phần
-  /** Ghi các sheet đã xem trước (có book) vào state.settlements, thay bản cũ cùng file + sheet. → số dòng đã ghi */
-  function save(list) {
+  /** Ghi các sheet đã xem trước (có book) vào state.settlements, thay bản cũ cùng file + sheet.
+      opt.replaceBook: bỏ luôn các file cũ khác của sổ đó (mỗi sổ một file quyết toán). → số dòng đã ghi */
+  function save(list, opt = {}) {
     const s = S(), at = VM.iso(), by = (VM.store.currentUser() || {}).name || '';
     let n = 0;
+    if (opt.replaceBook) {
+      const keep = new Set(list.map(x => keyOf(x.file, x.sheet)));
+      const old = sheets().filter(x => x.book === opt.replaceBook && !keep.has(x.key));
+      if (old.length) {
+        const gone = new Set(old.map(x => x.key));
+        s.settlements = s.settlements.filter(r => !gone.has(keyOf(r.file, r.sheet)));
+        VM.store.log('Thay file quyết toán', 'Sổ hóa đơn', `${BOOK[opt.replaceBook]}: bỏ ${old.map(x => x.file + (x.sheet ? ' / ' + x.sheet : '')).join(', ')}`);
+      }
+    }
     list.filter(x => x.book && x.rows.length).forEach(x => {
       const k = keyOf(x.file, x.sheet), base = 'qt_' + hash(k);
       s.settlements = s.settlements.filter(r => keyOf(r.file, r.sheet) !== k);
@@ -169,47 +180,74 @@
   }
   const summary = () => { const l = sheets(); return { n: l.length, opd: l.filter(x => x.book === 'OPD').length, ipd: l.filter(x => x.book === 'IPD').length }; };
 
-  // ---------- hộp "File quyết toán" ----------
+  // ---------- hộp "File quyết toán": 2 ô riêng Ngoại trú / Nội trú ----------
+  const SHORT = { OPD: 'Ngoại trú', IPD: 'Nội trú' };
+  const ACCEPT = '.xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv';
+  const pill = b => VM.ui.pill(b === 'IPD' ? 'info' : 'pri', BOOK[b]);
   function open(onDone) {
     const can = VM.store.can('invoices');
+    const card = b => `<section class="qf-card ${b}" data-book="${b}">
+        <div class="qf-ch">${pill(b)}<span class="muted small">${b === 'OPD' ? 'Nhà thuốc · Y001' : 'Kho nội trú · Y003'}</span></div>
+        <div data-list="${b}"></div>
+        <label class="btn tonal block qf-up ${can ? '' : 'disabled'}" ${can ? '' : 'aria-disabled="true" title="Cần quyền Sổ hóa đơn"'}>
+          <input type="file" data-file="${b}" accept="${ACCEPT}" hidden ${can ? '' : 'disabled'}>${VM.icon('upload', 's')} <span data-up="${b}">Nhập file ${SHORT[b]}</span></label>
+      </section>`;
     VM.ui.modal({
       title: 'File quyết toán', ic: 'layers', size: 'xl',
-      sub: 'Mỗi sổ một file hoặc một sheet (Ngoại trú / Nội trú). Khi quét hóa đơn, app tìm số hóa đơn / thuốc trong các file này để tự xếp vào đúng sổ.',
-      body: `<div id="qfList"></div><div id="qfPrev"></div>`,
-      foot: `<label class="btn ${can ? '' : 'disabled'}" style="margin-right:auto" ${can ? '' : 'aria-disabled="true"'}><input type="file" id="qfFile" multiple accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden ${can ? '' : 'disabled'}>${VM.icon('upload', 's')} Nhập file quyết toán</label><button class="btn" data-x>Đóng</button><button class="btn primary hidden" data-save>${VM.icon('check', 's')} Lưu</button>`,
+      sub: 'Nhập riêng file quyết toán của từng sổ. Khi quét hóa đơn, app tìm số hóa đơn / thuốc trong 2 file này để tự xếp vào đúng sổ.',
+      body: `<div class="qf-books">${card('OPD')}${card('IPD')}</div><div id="qfPrev"></div>`,
+      foot: `<button class="btn" data-x>Đóng</button><button class="btn hidden" data-cancel>Bỏ file vừa chọn</button><button class="btn primary hidden" data-save>${VM.icon('check', 's')} Lưu</button>`,
       onMount(el, close) {
         const q = s => el.querySelector(s);
-        let prev = [];
-        const pill = b => b ? VM.ui.pill(b === 'IPD' ? 'info' : 'pri', BOOK[b]) : VM.ui.pill('warn', 'Chưa rõ sổ', 'alert');
+        let prev = null; // { book, list: [{ file, sheet, book, rows, cols, error, guess }] }
         const paintList = () => {
           const l = sheets();
-          q('#qfList').innerHTML = l.length ? `<div class="table-wrap"><table class="t qf"><thead><tr><th>File · sheet</th><th>Sổ</th><th class="num">Số dòng</th><th class="num">Có số HĐ</th><th>Nhập lúc</th><th></th></tr></thead><tbody>
-            ${l.map(x => `<tr><td><div class="t-title" title="${VM.esc(x.file)}">${VM.esc(x.file)}</div>${x.sheet ? `<div class="t-sub">sheet ${VM.esc(x.sheet)}</div>` : ''}</td><td>${pill(x.book)}</td><td class="num">${VM.num(x.rows.length)}</td><td class="num">${VM.num(x.rows.filter(r => r.inv).length)}</td><td><div>${VM.fmtDT(x.at)}</div><div class="t-sub">${VM.esc(x.by || '')}</div></td>
-              <td>${can ? `<button class="btn ghost icon sm" data-del="${VM.esc(x.key)}" title="Bỏ file này" aria-label="Bỏ file">${VM.icon('trash', 's')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
-            : VM.ui.empty('layers', 'Chưa nhập file quyết toán', 'Nhập file quyết toán Ngoại trú và Nội trú (Excel / CSV) để app tự xếp hóa đơn vào đúng sổ. Chưa có file thì khi quét app sẽ hỏi sổ.');
+          ['OPD', 'IPD'].forEach(b => {
+            const mine = l.filter(x => x.book === b), box = q(`[data-list="${b}"]`);
+            q(`[data-up="${b}"]`).textContent = mine.length ? `Nhập file ${SHORT[b]} mới` : `Nhập file ${SHORT[b]}`;
+            q(`.qf-card.${b}`).classList.toggle('empty', !mine.length);
+            box.innerHTML = mine.length ? mine.map(x => `<div class="qf-file">${VM.icon('sheet', 's')}<div class="qf-fn"><div class="t-title" title="${VM.esc(x.file)}">${VM.esc(x.file)}</div>
+                <div class="t-sub">${x.sheet ? `sheet ${VM.esc(x.sheet)} · ` : ''}${VM.num(x.rows.length)} dòng · ${VM.num(x.rows.filter(r => r.inv).length)} có số HĐ · ${VM.fmtDT(x.at)}${x.by ? ' · ' + VM.esc(x.by) : ''}</div></div>
+                ${can ? `<button class="btn ghost icon sm" data-del="${VM.esc(x.key)}" title="Bỏ file này" aria-label="Bỏ file ${VM.esc(x.file)}">${VM.icon('trash', 's')}</button>` : ''}</div>`).join('')
+              : `<div class="qf-none">${VM.icon('alert', 's')}<span>Chưa có file quyết toán ${SHORT[b]}. Hóa đơn ${SHORT[b].toLowerCase()} chưa tự xếp sổ được – app sẽ hỏi khi quét.</span></div>`;
+          });
           el.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
             if (!(await VM.ui.confirm({ title: 'Bỏ file quyết toán này?', message: 'Hóa đơn đã ghi vẫn giữ sổ cũ. Có thể nhập lại file bất cứ lúc nào.', ok: 'Bỏ file', danger: true }))) return;
             remove(b.dataset.del); paintList(); onDone && onDone();
           });
         };
         const paintPrev = () => {
-          const box = q('#qfPrev'), ok = prev.filter(x => x.rows.length);
+          const box = q('#qfPrev'), ok = prev ? prev.list.filter(x => x.rows.length) : [];
           q('[data-save]').classList.toggle('hidden', !ok.length);
-          if (!prev.length) { box.innerHTML = ''; return; }
-          box.innerHTML = `<div class="label-t" style="margin:16px 0 8px">Xem trước – kiểm tra sổ của từng sheet rồi bấm Lưu</div><div class="table-wrap"><table class="t qf"><thead><tr><th>File · sheet</th><th>Sổ</th><th class="num">Số dòng</th><th>Cột đọc được</th></tr></thead><tbody>
-            ${prev.map((x, i) => `<tr><td><div class="t-title">${VM.esc(x.file)}</div>${x.sheet ? `<div class="t-sub">sheet ${VM.esc(x.sheet)}</div>` : ''}</td>
-              <td>${x.rows.length ? `<div class="seg sm qf-book ${x.book ? '' : 'need'}" data-i="${i}"><button type="button" data-b="OPD" class="${x.book === 'OPD' ? 'active' : ''}">Ngoại trú</button><button type="button" data-b="IPD" class="${x.book === 'IPD' ? 'active' : ''}">Nội trú</button></div>` : ''}</td>
+          q('[data-cancel]').classList.toggle('hidden', !prev);
+          el.querySelectorAll('.qf-card').forEach(c => c.classList.toggle('pick', !!prev && c.dataset.book === prev.book));
+          if (!prev) { box.innerHTML = ''; return; }
+          const b = prev.book, keys = new Set(prev.list.map(x => keyOf(x.file, x.sheet)));
+          const old = sheets().filter(x => x.book === b && !keys.has(x.key));
+          const wrong = ok.filter(x => x.guess && x.guess !== b);
+          box.innerHTML = `<div class="label-t" style="margin:16px 0 8px">Xem trước – file quyết toán <b>${SHORT[b]}</b></div><div class="table-wrap"><table class="t qf"><thead><tr><th>File · sheet</th><th>Sổ</th><th class="num">Số dòng</th><th>Cột đọc được</th></tr></thead><tbody>
+            ${prev.list.map(x => `<tr><td><div class="t-title">${VM.esc(x.file)}</div>${x.sheet ? `<div class="t-sub">sheet ${VM.esc(x.sheet)}</div>` : ''}</td>
+              <td>${x.rows.length ? pill(b) : ''}</td>
               <td class="num">${VM.num(x.rows.length)}</td><td>${x.error ? `<span style="color:var(--danger)">${VM.esc(x.error)}</span>` : `<span class="muted small">${x.cols.map(c => VM.esc(COL_L[c] || c)).join(' · ')}</span>`}</td></tr>`).join('')}</tbody></table></div>
-            ${ok.some(x => !x.book) ? `<div class="alert warn" style="margin-top:10px">${VM.icon('alert', 's')}<span>Tên file / sheet không ghi rõ Ngoại trú hay Nội trú – chọn sổ cho các dòng tô vàng.</span></div>` : ''}`;
-          box.querySelectorAll('.qf-book [data-b]').forEach(b => b.onclick = () => { prev[+b.parentNode.dataset.i].book = b.dataset.b; paintPrev(); });
+            ${wrong.length ? `<div class="alert warn" id="qfWrong" style="margin-top:10px">${VM.icon('alert', 's')}<span>Tên file / sheet <b>${wrong.map(x => VM.esc(x.sheet || x.file)).join(', ')}</b> ghi là <b>${SHORT[wrong[0].guess]}</b>, nhưng đang nhập vào sổ <b>${SHORT[b]}</b> – kiểm tra lại đã chọn đúng ô chưa.</span></div>` : ''}
+            ${old.length && ok.length ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="qfKeep"> Giữ cả file ${SHORT[b]} đã nhập trước (${old.map(x => VM.esc(x.file + (x.sheet ? ' / ' + x.sheet : ''))).join(', ')}) – bỏ chọn thì file mới <b>thay</b> file cũ</label>` : ''}`;
         };
-        q('#qfFile').onchange = async e => { prev = await readFiles(e.target.files); e.target.value = ''; paintPrev(); };
+        el.querySelectorAll('[data-file]').forEach(inp => inp.onchange = async e => {
+          const b = inp.dataset.file, files = Array.from(e.target.files || []); // chép ra trước: FileList bị làm rỗng khi xóa value
+          e.target.value = '';
+          if (!files.length) return;
+          const list = await readFiles(files);
+          list.forEach(x => { x.guess = guessBook(x.sheet) || guessBook(x.file.replace(/\.[^.]+$/, '')); x.book = b; });
+          prev = { book: b, list }; paintPrev();
+          setTimeout(() => { const t = q('#qfPrev'); if (t && t.scrollIntoView) t.scrollIntoView({ block: 'nearest' }); }, 0);
+        });
         q('[data-x]').onclick = () => close();
+        q('[data-cancel]').onclick = () => { prev = null; paintPrev(); };
         q('[data-save]').onclick = () => {
-          const ok = prev.filter(x => x.rows.length);
-          if (ok.some(x => !x.book)) { VM.ui.toast('Chọn sổ Ngoại trú / Nội trú cho mọi sheet', 'bad'); return; }
-          const n = save(ok); prev = []; paintPrev(); paintList();
-          VM.ui.done('Đã nhập file quyết toán', `${ok.length} sheet · ${VM.num(n)} dòng – hóa đơn quét sau sẽ tự vào đúng sổ`);
+          if (!prev) return;
+          const ok = prev.list.filter(x => x.rows.length), b = prev.book, keep = q('#qfKeep') && q('#qfKeep').checked;
+          const n = save(ok, keep ? {} : { replaceBook: b }); prev = null; paintPrev(); paintList();
+          VM.ui.done(`Đã nhập file quyết toán ${SHORT[b]}`, `${ok.length} sheet · ${VM.num(n)} dòng – hóa đơn quét sau sẽ tự vào đúng sổ`);
           onDone && onDone();
         };
         paintList();

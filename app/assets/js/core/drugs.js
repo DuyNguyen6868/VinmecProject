@@ -2,7 +2,8 @@
    - Thông tin gốc (mã, tên, nhóm, hàm lượng, ĐVT + giá, mã SAP, mã vạch, đang bán / ngừng bán) lấy từ máy chủ, chỉ Trưởng khoa thêm / sửa.
    - Tồn kho, số lô, HSD, tồn tối thiểu là của riêng từng cơ sở: không vào danh mục chung, chỉ đồng bộ giữa các máy cùng cơ sở (core/sync.js).
    - Mặt hàng tạo từ danh mục chung có mã cố định pd_<mã thuốc> → các máy tạo ra cùng một mặt hàng, đồng bộ không bị nhân đôi.
-   - Mặt hàng trên máy được nối với thuốc trên máy chủ qua p.drugId (lần đầu khớp theo mã hàng); p.drugVersion để biết có bản mới. */
+   - Mặt hàng trên máy được nối với thuốc trên máy chủ qua p.drugId (lần đầu khớp theo mã hàng); p.drugVersion để biết có bản mới.
+   - Xóa thuốc (remove): xóa trên máy chủ rồi bỏ mặt hàng trên máy; máy khác tự bỏ theo khi đồng bộ (GET trả deleted[]). */
 'use strict';
 (function (VM) {
   const URL_ = 'api/drugs', EVERY = 5 * 60e3, BULK = 500;
@@ -33,9 +34,16 @@
     drugs.forEach(d => { const h = applyOne(d); if (h) c[h]++; });
     return c;
   }
+  // Thuốc đã bị xóa khỏi danh mục hệ thống (ở máy khác / cơ sở khác) → bỏ mặt hàng nối với thuốc đó trên máy này
+  function dropDeleted(ids) {
+    if (!Array.isArray(ids) || !ids.length) return 0;
+    const gone = new Set(ids), before = S().products.length;
+    S().products = S().products.filter(p => !(p.drugId && gone.has(p.drugId)));
+    return before - S().products.length;
+  }
   function afterApply(c, why) {
-    if (!c.added && !c.updated) return;
-    VM.store.log(why || 'Đồng bộ danh mục hệ thống', 'Danh mục', `${c.added} thuốc mới, ${c.updated} cập nhật`);
+    if (!c.added && !c.updated && !c.removed) return;
+    VM.store.log(why || 'Đồng bộ danh mục hệ thống', 'Danh mục', `${c.added} thuốc mới, ${c.updated} cập nhật${c.removed ? `, ${c.removed} đã xóa` : ''}`);
     VM.store.save('drugs');
     if (VM.ui && VM.ui.current === 'catalog' && !document.querySelector('#modalRoot .overlay')) VM.ui.rerender();
   }
@@ -48,6 +56,7 @@
       const r = await VM.auth.api(URL_);
       if (!r.data || !Array.isArray(r.data.drugs)) return { ok: false, error: r.error };
       const c = apply(r.data.drugs);
+      c.removed = dropDeleted(r.data.deleted);
       lastAt = Date.now();
       afterApply(c);
       return Object.assign({ ok: true, total: r.data.drugs.length }, c);
@@ -78,6 +87,26 @@
     return { ok: true, created, updated };
   }
 
+  /** Trưởng khoa xóa mặt hàng: thuốc có trên danh mục hệ thống thì xóa trên máy chủ trước (mọi cơ sở, mọi máy mất theo),
+      rồi bỏ khỏi state.products (chưa save). Mặt hàng chỉ có trên máy này thì chỉ bỏ trên máy. → { ok, removed, error } */
+  async function remove(list) {
+    if (inflight) await inflight.catch(() => {}); // lần tải danh mục đang chạy (bản cũ, còn thuốc sắp xóa) không được tạo lại mặt hàng
+    const ids = list.filter(p => p.drugId).map(p => p.drugId);
+    for (let i = 0; i < ids.length; i += 1000) {
+      const r = await VM.auth.api(URL_, { action: 'delete', ids: ids.slice(i, i + 1000) });
+      if (r.status !== 200 || !r.data) {
+        // Phần đã xóa trên máy chủ: bỏ luôn trên máy cho khớp
+        const done = new Set(ids.slice(0, i));
+        const n = S().products.length;
+        S().products = S().products.filter(p => !(p.drugId && done.has(p.drugId)));
+        return { ok: false, removed: n - S().products.length, error: r.error || 'Không xóa được trên danh mục hệ thống.' };
+      }
+    }
+    const gone = new Set(list), n = S().products.length;
+    S().products = S().products.filter(p => !gone.has(p));
+    return { ok: true, removed: n - S().products.length };
+  }
+
   /** Mặt hàng chỉ có trên máy này, chưa có trong danh mục hệ thống (dữ liệu cũ / dữ liệu mẫu) */
   const localOnly = () => S().products.filter(p => !p.drugId);
 
@@ -91,5 +120,5 @@
     window.addEventListener('online', () => { if (VM.store.currentUser()) sync(); });
   }
 
-  VM.drugs = { sync, save, bulk, apply, payload, localOnly, isHead, start, MASTER, get lastAt() { return lastAt; } };
+  VM.drugs = { sync, save, bulk, remove, apply, payload, localOnly, isHead, start, MASTER, get lastAt() { return lastAt; } };
 })(window.VM);

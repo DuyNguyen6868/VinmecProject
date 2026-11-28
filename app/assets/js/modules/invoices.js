@@ -18,7 +18,8 @@
   // Không tìm thấy hóa đơn trong file thì dược sĩ chọn; dược sĩ vẫn chọn tay được (ghi đè, lưu bookSrc 'manual').
   function qtHint() {
     const q = VM.settle.summary();
-    return q.n ? `Sổ Ngoại trú / Nội trú <b>tự xác định theo file quyết toán</b> · ${q.opd} file Ngoại trú · ${q.ipd} file Nội trú`
+    const miss = !q.opd ? 'Ngoại trú' : !q.ipd ? 'Nội trú' : '';
+    return q.n ? `Sổ Ngoại trú / Nội trú <b>tự xác định theo file quyết toán</b> · ${q.opd} file Ngoại trú · ${q.ipd} file Nội trú${miss ? ` · <b>chưa có file ${miss}</b>` : ''}`
       : 'Chưa nhập file quyết toán – sau khi đọc hóa đơn, app sẽ hỏi sổ Ngoại trú / Nội trú';
   }
   const bookLine = i => i.bookSrc === 'qt' && i.qtRef ? `Sổ ${BOOK[i.book]} theo file quyết toán ${i.qtRef.file}${i.qtRef.sheet ? ' / ' + i.qtRef.sheet : ''}` : `Sổ ${BOOK[i.book]} – dược sĩ chọn`;
@@ -213,7 +214,8 @@
   function paintQtf() {
     const b = $('#iQtf'); if (!b) return;
     const qs = VM.settle.summary();
-    b.classList.toggle('qt-need', !qs.n);
+    b.classList.toggle('qt-need', !qs.opd || !qs.ipd);
+    b.title = !qs.n ? 'Chưa nhập file quyết toán Ngoại trú và Nội trú' : !qs.opd ? 'Chưa có file quyết toán Ngoại trú' : !qs.ipd ? 'Chưa có file quyết toán Nội trú' : 'File quyết toán Ngoại trú / Nội trú';
     b.innerHTML = `${icon('layers')}<span class="label">File quyết toán</span>${qs.n ? `<span class="cnt">${qs.n}</span>` : ''}`;
   }
   const openSettle = () => VM.settle.open(paintQtf);
@@ -1047,7 +1049,7 @@
     keys: [['S', 'Quét hóa đơn'], ['N', 'Ghi tay'], ['Q', 'Copy quyết toán trong ngày'], ['Enter', 'Thêm dòng hàng']],
     tour: () => [
       { el: '#iScan', title: 'Quét hóa đơn', text: 'Phím <kbd>S</kbd>. Chọn file XML hóa đơn điện tử (chính xác 100%) hoặc chụp ảnh hóa đơn giấy để AI đọc. Ô do máy đọc được tô <b class="tour-hot">vàng</b>. Nhiều hóa đơn một lúc: chọn <b>Quét hàng loạt</b> rồi chờ, kết quả xếp đúng thứ tự file.' },
-      { el: '#iQtf', title: 'File quyết toán', text: 'Nhập file quyết toán <b>Ngoại trú</b> và <b>Nội trú</b> (mỗi sổ một file hoặc một sheet). Khi quét, app tìm số hóa đơn / thuốc trong các file này để <b>tự xếp hóa đơn vào đúng sổ</b> – không phải chọn tay.' },
+      { el: '#iQtf', title: 'File quyết toán', text: 'Hộp này có 2 ô riêng: nhập file quyết toán <b>Ngoại trú</b> vào ô Ngoại trú, file <b>Nội trú</b> vào ô Nội trú. Khi quét, app tìm số hóa đơn / thuốc trong các file này để <b>tự xếp hóa đơn vào đúng sổ</b> – không phải chọn tay.' },
       { el: '#iNew', title: 'Ghi tay', text: 'Phím <kbd>N</kbd>. Bước đầu luôn là <b>quét mã QR trên hóa đơn hoặc gõ số hóa đơn</b> – app kiểm tra trùng ngay, sau đó mới mở các ô khác.' },
       { el: '#iKpis', title: 'Việc cần làm', text: 'Hàng về chưa có HĐ · chờ bàn giao NVD · chờ nhập hệ thống. Bấm vào ô để lọc nhanh.' },
       { el: '#iTabs', title: 'Trạng thái hóa đơn', text: 'Hàng về → nhận HĐ → bàn giao NVD → nhập hệ thống.' },
