@@ -23,7 +23,7 @@
     if (!p) return 'Mặt hàng không còn trong danh mục';
     if (!VM.store.sellable(p)) return VM.store.productIssue(p).text + ' – không thể bán';
     const need = usedBase(p.id);
-    if (need > p.stock) return `Vượt tồn: còn ${VM.store.stockText(p)}`;
+    if (VM.store.TRACK_STOCK && need > p.stock) return `Vượt tồn: còn ${VM.store.stockText(p)}`;
     return null;
   }
   const cartIssue = () => !draft.items.length ? 'Giỏ hàng trống' : draft.items.map(lineIssue).find(Boolean) || null;
@@ -142,7 +142,7 @@
       const iss = VM.store.productIssue(p), ok = VM.store.sellable(p);
       return `<button type="button" class="pr-i ${i === hl ? 'hl' : ''} ${ok ? '' : 'off'}" data-i="${i}" role="option" aria-selected="${i === hl}">
         <span class="tag ${p.category}">${esc(VM.store.catOf(p).short)}</span>
-        <span class="pr-nm"><b>${esc(p.name)}</b>${iss ? `<small class="pr-iss ${iss.level}">${esc(iss.text)}</small>` : ''}<small class="xd">${esc(p.code)} · tồn ${esc(VM.store.stockText(p))}</small></span>
+        <span class="pr-nm"><b>${esc(p.name)}</b>${iss ? `<small class="pr-iss ${iss.level}">${esc(iss.text)}</small>` : ''}<small class="xd">${esc(p.code)}${VM.store.TRACK_STOCK ? ' · tồn ' + esc(VM.store.stockText(p)) : ''}</small></span>
         ${qty > 1 ? `<span class="qtyb">×${qty}</span>` : ''}
         <span class="pr-pr">${money(u.price)}<small>/${esc(u.name.toLowerCase())}</small></span></button>`;
     }).join('') : `<div class="pr-empty">${icon('search', 'l')}<b>Không tìm thấy “${esc(q)}”</b>Thử gõ không dấu, tên hoạt chất hoặc mã SAP${cat ? ', hoặc chọn “Tất cả”' : ''}.</div>`;
@@ -198,7 +198,7 @@
       el.innerHTML = draft.items.map(it => {
         const p = it.special ? null : VM.store.product(it.productId);
         const iss = lineIssue(it);
-        const more = it.special ? `Ngoài danh mục · người bán ${it.seller || '—'}` : `${it.code} · Lô ${it.lot || '—'}${p ? ' · HSD ' + VM.fmtDate(p.expiry) + ' · tồn ' + VM.store.stockText(p) : ''}`;
+        const more = it.special ? `Ngoài danh mục · người bán ${it.seller || '—'}` : !VM.store.TRACK_STOCK ? it.code : `${it.code} · Lô ${it.lot || '—'}${p ? ' · HSD ' + VM.fmtDate(p.expiry) + ' · tồn ' + VM.store.stockText(p) : ''}`;
         const unitSel = p && p.units.length > 1 ? `<select class="unit-sel" data-unit="${it.key}" aria-label="Đơn vị tính">${p.units.map(u => `<option ${u.name === it.unit ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>` : `<span class="unit-txt">${esc(it.unit)}</span>`;
         // Đơn giá lấy theo danh mục, không sửa tại quầy (đổi giá: Danh mục hàng → Sửa, có ghi nhật ký)
         return `<div class="crow ${iss ? 'bad' : ''}" data-key="${it.key}">
@@ -234,7 +234,7 @@
   }
 
   // Cảnh báo tồn thấp: pill nhỏ trên đầu giỏ (không chiếm chỗ dòng hàng), bấm xem danh sách → Danh mục "Cần chú ý"
-  const lowStock = () => S().products.filter(p => p.active && p.stock <= (p.minStock || 0))
+  const lowStock = () => S().products.filter(p => VM.store.TRACK_STOCK && p.active && p.stock <= (p.minStock || 0))
     .sort((a, b) => (a.stock / Math.max(1, a.minStock || 0)) - (b.stock / Math.max(1, b.minStock || 0)) || a.name.localeCompare(b.name, 'vi'));
   function renderLow() {
     const b = $('#lowBtn'); if (!b) return;

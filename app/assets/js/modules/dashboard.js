@@ -152,9 +152,10 @@
 
   function drawAttn(openLoans, overdue, noInv, invPending) {
     const st = S();
-    const lowStock = st.products.filter(p => p.active && p.stock > 0 && p.stock <= (p.minStock || 0));
-    const out = st.products.filter(p => p.active && p.stock <= 0);
-    const exp = st.products.filter(p => p.active && VM.daysUntil(p.expiry) <= st.settings.expiryWarnDays);
+    const track = VM.store.TRACK_STOCK; // tạm tắt tồn / HSD → không nhắc hết hàng / cận hạn
+    const lowStock = st.products.filter(p => track && p.active && p.stock > 0 && p.stock <= (p.minStock || 0));
+    const out = st.products.filter(p => track && p.active && p.stock <= 0);
+    const exp = st.products.filter(p => track && p.active && VM.daysUntil(p.expiry) <= st.settings.expiryWarnDays);
     const recon = paid().filter(s => s.recon !== 'done');
     const bk = VM.backup.status();
     const items = [];

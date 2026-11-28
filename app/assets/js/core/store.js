@@ -441,8 +441,12 @@
     }
     return `${VM.num(p.stock)} ${base.name.toLowerCase()}`;
   }
+  // TẠM TẮT theo dõi tồn / lô / HSD (28/11/2026, góp ý của khoa: danh mục nhập từ file chưa có tồn → mọi thuốc "Hết hàng", không bán được).
+  // false = bỏ qua tồn, lô, HSD: không chặn bán, không cảnh báo hết hàng / cận hạn, Danh mục ẩn 3 cột đó. Bật lại: đổi thành true.
+  const TRACK_STOCK = false;
   function productIssue(p) {
     if (!p.active) return { level: 'bad', text: 'Ngừng bán' };
+    if (!TRACK_STOCK) return null;
     const d = VM.daysUntil(p.expiry);
     if (d < 0) return { level: 'bad', text: 'Hết hạn' };
     if (p.stock <= 0) return { level: 'bad', text: 'Hết hàng' };
@@ -450,7 +454,7 @@
     if (p.stock <= (p.minStock || 0)) return { level: 'warn', text: 'Sắp hết' };
     return null;
   }
-  const sellable = p => p.active && p.stock > 0 && VM.daysUntil(p.expiry) >= 0;
+  const sellable = p => !!p.active && (!TRACK_STOCK || (p.stock > 0 && VM.daysUntil(p.expiry) >= 0));
 
   // Quét mã: mã hàng, mã SAP, GTIN/EAN hoặc GS1 DataMatrix (kèm lô + HSD) → { product, gs1 }
   function matchScan(raw) {
@@ -533,7 +537,7 @@
 
   VM.store = {
     get state() { return state; }, save, replace, reload, onChange, log, currentUser, setUser, can, isAdmin, isHead, seedState,
-    orderCode, loanCode, storeName, product, baseUnit, stockText, productIssue, sellable, matchScan, productFreq, topProducts, peopleFreq,
+    orderCode, loanCode, storeName, product, baseUnit, stockText, productIssue, sellable, TRACK_STOCK, matchScan, productFreq, topProducts, peopleFreq,
     loanStatus, loanRemaining, loanOverdue, overdueText, loanStores, LOAN_STORES, loanGroup, loanVouchers, voucherStatus, voucherOpen, calcInvoice,
     CATEGORIES, catOf, BANKS, DEFAULT_BANK, bankName, bankOwner, payMemo, INVOICE_STATUS, KEY, SCHEMA, get saveErr() { return saveErr; },
   };

@@ -11,6 +11,7 @@
   const sel = new Set(); // mặt hàng đang chọn (Trưởng khoa: xóa / đưa lên hệ thống)
   const head = () => VM.drugs.isHead();
   const ONLY_HEAD = 'Chỉ Trưởng khoa được thêm thuốc mới vào danh mục hệ thống';
+  const T = () => VM.store.TRACK_STOCK; // false = tạm bỏ qua tồn / lô / HSD (xem store.js)
   const LOCAL_NAMES = ['expiry', 'lot', 'minStock']; // dược sĩ sửa được (riêng nhà thuốc này)
 
   // File mẫu: đúng 10 cột theo mẫu của khoa. Số lượng tồn tính theo "Đơn vị tính" của dòng.
@@ -83,6 +84,7 @@
   function render(view, top, arg) {
     // #/catalog/alert (từ cảnh báo tồn thấp ở màn Bán hàng) → mở sẵn bộ lọc "Cần chú ý", mọi nhóm
     if (arg === 'alert') { f.state = 'alert'; f.cat = ''; f.q = ''; }
+    if (!T() && f.state === 'alert') f.state = 'active';
     top.innerHTML = `<input type="file" id="impFile" accept=".xlsx,.csv" hidden>
       <button class="btn hide-m" id="tplBtn" title="Tải file Excel mẫu (10 cột)">${icon('sheet')}<span class="label">File mẫu</span></button>
       <button class="btn hide-m" id="impBtn">${icon('upload')}<span class="label">Nhập Excel</span></button>
@@ -91,7 +93,7 @@
     view.innerHTML = `<div class="card ct-card">
         <div class="toolbar">
           <div class="input-icon grow">${icon('search')}<input class="input" id="cQ" type="search" placeholder="Tên, hàm lượng, mã hàng, mã SAP, mã vạch…" value="${esc(f.q)}"></div>
-          <div class="seg" id="cState"><button data-s="active">Đang bán</button><button data-s="alert">${icon('alert', 's')}Cần chú ý</button><button data-s="inactive">Ngừng bán</button><button data-s="all">Tất cả</button></div>
+          <div class="seg" id="cState"><button data-s="active">Đang bán</button>${T() ? `<button data-s="alert">${icon('alert', 's')}Cần chú ý</button>` : ''}<button data-s="inactive">Ngừng bán</button><button data-s="all">Tất cả</button></div>
         </div>
         <div class="ct-bar" id="cBar"></div>
         <div class="ct-bulk" id="cBulk"></div>
@@ -148,18 +150,16 @@
     if (!head()) { VM.ui.toast('Chỉ Trưởng khoa được xóa mặt hàng khỏi danh mục', 'warn'); return; }
     list = list.filter(p => S().products.includes(p));
     if (!list.length) return;
-    const onSys = list.filter(p => p.drugId).length, stock = list.filter(p => p.stock > 0).length;
+    const onSys = list.filter(p => p.drugId).length, stock = T() ? list.filter(p => p.stock > 0).length : 0;
     const names = list.slice(0, 5).map(p => '<li>' + esc(p.name) + '</li>').join('') + (list.length > 5 ? `<li>… và ${num(list.length - 5)} mặt hàng khác</li>` : '');
     const v = await VM.ui.confirm({
       title: `Xóa ${num(list.length)} mặt hàng?`, danger: true, ok: 'Xóa mặt hàng', ic: 'trash',
       message: `<ul style="margin:0 0 10px;padding-left:20px">${names}</ul>
         ${onSys ? `<b>${num(onSys)}</b> thuốc thuộc <b>danh mục hệ thống</b>: xóa là mọi cơ sở, mọi máy đều mất thuốc này (kể cả giá, ĐVT, mã SAP).<br>` : ''}
         ${stock ? `<b>${num(stock)}</b> mặt hàng <b>đang còn tồn</b> ở nhà thuốc này.<br>` : ''}
-        Đơn bán, sổ vay, hóa đơn đã ghi vẫn giữ nguyên tên thuốc. Muốn dùng lại thì thêm / nhập Excel lại.<br><br>Gõ <b>XOA</b> để xác nhận.`,
-      input: { label: 'Gõ XOA', required: true },
+        Đơn bán, sổ vay, hóa đơn đã ghi vẫn giữ nguyên tên thuốc. Muốn dùng lại thì thêm / nhập Excel lại.`,
     });
     if (!v) return;
-    if (VM.normalize(v) !== 'xoa') { VM.ui.toast('Chưa gõ đúng “XOA” – đã hủy', 'warn'); return; }
     await VM.backup.snapshot('Trước khi xóa mặt hàng');
     const r = await VM.drugs.remove(list);
     list.forEach(p => sel.delete(p.id));
@@ -182,7 +182,7 @@
     const warnDays = S().settings.expiryWarnDays;
     $('#cTable').innerHTML = `<table class="t ct${canSel ? ' sel' : ''}"><thead><tr>
         ${canSel ? '<th class="ct-sel"><input type="checkbox" id="cAll" aria-label="Chọn tất cả"></th>' : ''}<th class="ct-code">Mã hàng</th><th class="ct-name">Tên hàng</th><th class="ct-cat">Nhóm</th><th class="ct-str xd">Hàm lượng</th><th class="ct-kho xd">Kho</th>
-        <th class="ct-unit">ĐVT</th><th class="ct-price num">Giá bán</th><th class="ct-stock num">Tồn</th><th class="ct-exp">Hạn dùng</th><th class="ct-lot xd">Số lô</th><th class="ct-act"><span class="sr-only">Thao tác</span></th></tr></thead><tbody>
+        <th class="ct-unit">ĐVT</th><th class="ct-price num">Giá bán</th>${T() ? '<th class="ct-stock num">Tồn</th><th class="ct-exp">Hạn dùng</th><th class="ct-lot xd">Số lô</th>' : ''}<th class="ct-act"><span class="sr-only">Thao tác</span></th></tr></thead><tbody>
       ${l.map(p => {
         const iss = VM.store.productIssue(p), u = defUnit(p), d = VM.daysUntil(p.expiry), base = VM.store.baseUnit(p);
         const out = p.stock <= 0, low = !out && p.stock <= (p.minStock || 0);
@@ -200,10 +200,10 @@
           <td class="ct-kho xd" title="${esc(storeLabel(p.store) + ' (' + p.store + ')')}">${esc(storeLabel(p.store).replace(/^Kho /, ''))}</td>
           <td class="ct-unit" title="${esc(conv)}">${esc(u.name)}${p.units.length > 1 ? `<sup>+${p.units.length - 1}</sup>` : ''}</td>
           <td class="ct-price num" title="${esc(conv)}"><b>${money(u.price)}</b></td>
-          <td class="ct-stock num" title="${esc(`${VM.store.stockText(p)} · ${num(p.stock)} ${base.name.toLowerCase()}${low ? ' · dưới mức tối thiểu ' + num(p.minStock) : ''}`)}">${stockHtml}</td>
+          ${T() ? `<td class="ct-stock num" title="${esc(`${VM.store.stockText(p)} · ${num(p.stock)} ${base.name.toLowerCase()}${low ? ' · dưới mức tối thiểu ' + num(p.minStock) : ''}`)}">${stockHtml}</td>
           <td class="ct-exp" title="${esc(isFinite(d) ? (d < 0 ? 'Đã hết hạn ' + -d + ' ngày' : 'Còn ' + d + ' ngày') : '')}">${expHtml}</td>
-          <td class="ct-lot mono xd" title="${esc(p.lot || '')}">${esc(p.lot || '—')}</td>
-          <td class="ct-act"><div class="actions"><button class="btn sm icon" data-adj="${p.id}" title="Điều chỉnh tồn" aria-label="Điều chỉnh tồn ${esc(p.name)}">${icon('refresh', 's')}</button><button class="btn sm icon" data-edit="${p.id}" title="Sửa" aria-label="Sửa ${esc(p.name)}">${icon('edit', 's')}</button></div></td></tr>`;
+          <td class="ct-lot mono xd" title="${esc(p.lot || '')}">${esc(p.lot || '—')}</td>` : ''}
+          <td class="ct-act"><div class="actions">${T() ? `<button class="btn sm icon" data-adj="${p.id}" title="Điều chỉnh tồn" aria-label="Điều chỉnh tồn ${esc(p.name)}">${icon('refresh', 's')}</button>` : ''}<button class="btn sm icon" data-edit="${p.id}" title="Sửa" aria-label="Sửa ${esc(p.name)}">${icon('edit', 's')}</button></div></td></tr>`;
       }).join('')}
       </tbody></table>`;
     $$('#cTable [data-edit]').forEach(b => b.onclick = e => { e.stopPropagation(); openEditor(b.dataset.edit); });
@@ -232,7 +232,7 @@
     const us = sortUnits(d.units), main = us[0], extra = us.slice(1);
     VM.ui.modal({
       title: p ? 'Sửa mặt hàng' : 'Thêm mặt hàng', sub: p ? `<span class="mono">${esc(p.code)}</span> · cập nhật lần cuối ${VM.fmtDT(p.updatedAt)}` : 'Điền 10 thông tin giống file Excel mẫu. Dấu <span class="req">*</span> là bắt buộc.', ic: 'package', size: 'lg',
-      body: `${lock ? `<div class="alert info" style="margin-bottom:12px">${icon('shield', 's')}<span>Tên, mã, nhóm, ĐVT, giá… thuộc <b>danh mục hệ thống</b>, chỉ Trưởng khoa sửa được. Bạn cập nhật được <b>hạn sử dụng, số lô, tồn tối thiểu</b> và điều chỉnh tồn của nhà thuốc này.</span></div>` : ''}<div class="form-grid pe-grid">
+      body: `${lock ? `<div class="alert info" style="margin-bottom:12px">${icon('shield', 's')}<span>Tên, mã, nhóm, ĐVT, giá… thuộc <b>danh mục hệ thống</b>, chỉ Trưởng khoa sửa được. ${T() ? 'Bạn cập nhật được <b>hạn sử dụng, số lô, tồn tối thiểu</b> và điều chỉnh tồn của nhà thuốc này.' : ''}</span></div>` : ''}<div class="form-grid pe-grid">
         <div class="field c8"><label>Tên hàng <span class="req">*</span></label><input class="input" name="name" value="${esc(d.name)}" placeholder="VD: Paracetamol 500mg viên nén"></div>
         <div class="field c4"><label>Mã hàng <span class="req">*</span></label><input class="input mono" name="code" value="${esc(d.code)}" placeholder="VD: SAP011"></div>
         <div class="field c4 half"><label>Nhóm hàng <span class="req">*</span></label><select class="select" name="category">${Object.entries(CAT).map(([k, v]) => `<option value="${k}" ${d.category === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
@@ -240,10 +240,10 @@
         <div class="field c4"><label>Hàm lượng</label><input class="input" name="strength" value="${esc(d.strength || '')}" placeholder="500mg · Hộp 60 viên"></div>
         <div class="field c4"><label>Đơn vị tính <span class="req">*</span></label>${VM.ui.unitPick(main.name, 'name="unit" id="pUnit"', { label: 'Đơn vị tính nhỏ nhất' })}</div>
         <div class="field c4 half"><label>Giá bán (đ) <span class="req">*</span></label><input class="input num" name="price" inputmode="numeric" value="${main.price === '' ? '' : num(main.price)}" placeholder="0"></div>
-        <div class="field c4 half"><label>Số lượng tồn</label><input class="input num" name="stock" inputmode="numeric" value="${d.stock === '' ? '' : d.stock}" placeholder="0" ${p ? 'readonly title="Dùng nút Điều chỉnh tồn để thay đổi"' : ''}>${p ? '<button type="button" class="linkbtn hint" id="pAdj">' + icon('refresh', 's') + ' Điều chỉnh tồn (có lý do)</button>' : '<span class="hint">Tính theo đơn vị tính đã chọn</span>'}</div>
+        ${T() ? `        <div class="field c4 half"><label>Số lượng tồn</label><input class="input num" name="stock" inputmode="numeric" value="${d.stock === '' ? '' : d.stock}" placeholder="0" ${p ? 'readonly title="Dùng nút Điều chỉnh tồn để thay đổi"' : ''}>${p ? '<button type="button" class="linkbtn hint" id="pAdj">' + icon('refresh', 's') + ' Điều chỉnh tồn (có lý do)</button>' : '<span class="hint">Tính theo đơn vị tính đã chọn</span>'}</div>
         <div class="field c6 half"><label>Hạn sử dụng <span class="req">*</span></label><input class="input" type="date" name="expiry" value="${esc(d.expiry)}"></div>
-        <div class="field c6 half"><label>Số lô</label><input class="input mono" name="lot" value="${esc(d.lot)}"></div>
-        <details class="c12 pe-more"><summary>${icon('chevr', 's')}<b>Thông tin thêm</b><span class="muted">không bắt buộc · mã SAP, mã vạch, quy đổi Vỉ/Hộp, tồn tối thiểu${p ? ', ngừng bán' : ''}</span></summary>
+        <div class="field c6 half"><label>Số lô</label><input class="input mono" name="lot" value="${esc(d.lot)}"></div>` : ''}
+        <details class="c12 pe-more"><summary>${icon('chevr', 's')}<b>Thông tin thêm</b><span class="muted">không bắt buộc · mã SAP, mã vạch, quy đổi Vỉ/Hộp${T() ? ', tồn tối thiểu' : ''}${p ? ', ngừng bán' : ''}</span></summary>
           <div class="form-grid" style="margin-top:12px">
             <div class="field c4"><label>Mã SAP</label><input class="input mono" name="sap" value="${esc(d.sap || '')}"><span class="hint">Cần cho file điều chuyển SAP</span></div>
             <div class="field c4"><label>Mã vạch (GTIN)</label><input class="input mono" name="gtin" value="${esc(d.gtin || '')}" placeholder="Quét mã trên hộp" inputmode="numeric"><span class="hint">Quét được mã 2D (DataMatrix)</span></div>
@@ -252,11 +252,11 @@
               <table class="t lines-tbl"><thead><tr><th>Đơn vị</th><th style="width:120px">Hệ số</th><th style="width:160px">Giá bán (đ)</th><th style="width:44px"></th></tr></thead><tbody id="uRows">${extra.map(unitRow).join('')}</tbody></table>
               <button class="btn ghost sm" id="uAdd" style="margin-top:6px">${icon('plus', 's')} Thêm đơn vị</button></div>
             <div class="field c4"><label>ĐVT bán mặc định</label><select class="select" name="defaultUnit" id="defUnit"></select></div>
-            <div class="field c4"><label>Tồn tối thiểu (cảnh báo)</label><input class="input num" name="minStock" inputmode="numeric" value="${d.minStock}"></div>
+            ${T() ? `<div class="field c4"><label>Tồn tối thiểu (cảnh báo)</label><input class="input num" name="minStock" inputmode="numeric" value="${d.minStock}"></div>` : ''}
             <label class="check c4"><input type="checkbox" name="active" ${d.active ? 'checked' : ''}> Đang bán (hiện ở màn Bán hàng)</label>
           </div></details>
       </div><div class="alert bad hidden" id="pErr" style="margin-top:12px"></div>`,
-      foot: `${p && !lock ? `<button class="btn danger" data-del style="margin-right:auto">${icon('trash', 's')} Xóa mặt hàng</button>` : ''}<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('check', 's')} Lưu mặt hàng</button>`,
+      foot: `${p && !lock ? `<button class="btn danger" data-del style="margin-right:auto">${icon('trash', 's')} Xóa mặt hàng</button>` : ''}${lock && !T() ? '<button class="btn" data-x>Đóng</button>' : `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('check', 's')} Lưu mặt hàng</button>`}`,
       onMount(el, close) {
         const delB = el.querySelector('[data-del]');
         if (delB) delB.onclick = () => { close(); setTimeout(() => removeProducts([p]), 0); };
@@ -279,12 +279,14 @@
         if (lock) {
           // Khóa thông tin gốc: chỉ để lại HSD, số lô, tồn tối thiểu (+ nút Điều chỉnh tồn)
           $$('.pe-grid input, .pe-grid select, .pe-grid button', el).forEach(x => { if (!LOCAL_NAMES.includes(x.name) && x.id !== 'pAdj') { x.disabled = true; x.title = 'Chỉ Trưởng khoa sửa được'; } });
-          setTimeout(() => el.querySelector('[name=expiry]').focus(), 30);
+          setTimeout(() => { const x = el.querySelector('[name=expiry]'); if (x) x.focus(); }, 30);
         }
         el.querySelector('[data-x]').onclick = () => close();
+        if (lock && !T()) return; // tạm bỏ tồn / lô / HSD → dược sĩ không còn trường nào để sửa
         const okBtn = el.querySelector('[data-ok]');
         // Lưu phần riêng của nhà thuốc này (không qua máy chủ)
         const saveLocal = (obj, v, isNew) => {
+          if (!T()) { obj.updatedAt = VM.iso(); return; } // tạm bỏ tồn / lô / HSD: giữ nguyên giá trị cũ
           Object.assign(obj, { minStock: Math.max(0, Math.floor(VM.parseNum(v.minStock))), lot: v.lot, expiry: v.expiry, updatedAt: VM.iso() });
           if (isNew) obj.stock = Math.max(0, Math.floor(VM.parseNum(v.stock)));
         };
@@ -312,7 +314,7 @@
           if (ex.some(u => u.factor < 2)) errs.push('Hệ số quy đổi của đơn vị lớn hơn phải ≥ 2');
           if (ex.some(u => !(u.price > 0))) errs.push('Nhập giá cho mọi đơn vị');
           if (new Set(units.map(u => u.name.toLowerCase())).size !== units.length) errs.push('Tên đơn vị bị trùng');
-          if (!v.expiry) errs.push('Nhập hạn sử dụng');
+          if (T() && !v.expiry) errs.push('Nhập hạn sử dụng');
           v.gtin = String(v.gtin || '').trim();
           if (v.gtin) {
             const g = VM.gs1(v.gtin);
@@ -428,7 +430,7 @@
       if (k.includes('code') && k.includes('name')) { hi = i; keys = k; break; }
     }
     if (hi < 0) { VM.ui.toast('Không thấy dòng tiêu đề có cột “Mã hàng” (hoặc “Mã OH”) và “Tên hàng” (hoặc “Tên thuốc”) trong 15 dòng đầu. Hãy dùng file mẫu.', 'bad', 7000); return; }
-    const opt = { noExpiry: !keys.includes('expiry') }, noCat = !keys.includes('category');
+    const opt = { noExpiry: !T() || !keys.includes('expiry') }, noCat = !keys.includes('category');
     // Cột có tiêu đề nhưng app không lấy (VD Tỉ lệ VAT, Giá chưa VAT, Ghi chú) – liệt kê cho người nhập biết là không lưu
     const skipped = [...new Set(rows[hi].map((h, j) => (keys[j] || !headLabel(h)) ? '' : headLabel(h)).filter(Boolean))];
     const dupCol = keys.map((k, j) => k && keys.indexOf(k) !== j ? headLabel(rows[hi][j]) : '').filter(Boolean);
@@ -458,8 +460,8 @@
         ${newNoCat ? `<div class="field" style="max-width:360px;margin:12px 0"><label for="impCat">File không có cột “Nhóm hàng” – xếp thuốc <b>mới</b> vào nhóm</label>
           <select class="select" id="impCat">${Object.keys(CAT).map(k => `<option value="${k}" ${k === 'otc' ? 'selected' : ''}>${esc(CAT[k].label)}</option>`).join('')}</select>
           <span class="muted small">Thuốc đã có trong danh mục giữ nhóm cũ. Sửa từng thuốc sau ở Danh mục.</span></div>` : ''}
-        ${opt.noExpiry && ok.some(x => !x.exists) ? `<div class="alert warn" style="margin:12px 0">${icon('alert', 's')}<span>File không có cột “Hạn sử dụng”: thuốc mới được thêm với HSD trống, tồn 0. Nhập tồn / lô / HSD sau (form sửa hoặc file mẫu).</span></div>` : ''}
-        <label class="check"><input type="checkbox" id="impStock" checked> Cập nhật cả số lượng tồn từ file (bỏ chọn để chỉ cập nhật ${head() ? 'thông tin & giá' : 'lô, HSD, tồn tối thiểu'})</label>
+        ${T() && opt.noExpiry && ok.some(x => !x.exists) ? `<div class="alert warn" style="margin:12px 0">${icon('alert', 's')}<span>File không có cột “Hạn sử dụng”: thuốc mới được thêm với HSD trống, tồn 0. Nhập tồn / lô / HSD sau (form sửa hoặc file mẫu).</span></div>` : ''}
+        <label class="check" ${T() ? '' : 'hidden'}><input type="checkbox" id="impStock" checked> Cập nhật cả số lượng tồn từ file (bỏ chọn để chỉ cập nhật ${head() ? 'thông tin & giá' : 'lô, HSD, tồn tối thiểu'})</label>
         <div class="alert info">${icon('shield', 's')}<span>${head() ? 'Tên, nhóm, ĐVT, giá, mã SAP… được ghi lên <b>danh mục hệ thống</b> (mọi máy dùng chung); tồn, lô, HSD giữ riêng ở nhà thuốc này.' : 'Bạn không phải Trưởng khoa: chỉ <b>tồn, lô, HSD, tồn tối thiểu</b> được cập nhật, tên / giá / ĐVT trong file được bỏ qua.'} Hệ thống tự tạo bản sao lưu trước khi nhập.</span></div>
         <div class="alert bad hidden" id="impErr" style="margin-top:12px"></div>`,
       foot: `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok ${ok.length ? '' : 'disabled'}>${icon('check', 's')} Nhập ${ok.length} dòng</button>`,
