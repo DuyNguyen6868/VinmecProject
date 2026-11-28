@@ -10,14 +10,14 @@ import { json, fail, check } from './_lib.js';
 import { db, now } from './_db.js';
 import { requireUser, can } from './_auth.js';
 
-const ARR = ['sales', 'loans', 'invoices', 'settlements', 'products', 'audit'];
+const ARR = ['sales', 'loans', 'invoices', 'settlements', 'loanCatalog', 'products', 'audit'];
 const COLLS = new Set([...ARR, 'settings', 'seq']);
 const ID = /^[A-Za-z0-9_.:-]{1,120}$/;
 const DEV = /^[A-Za-z0-9_-]{6,64}$/;
 const MAX_ROW = 300_000, MAX_ROWS = 400, PAGE_ROWS = 1000, PAGE_BYTES = 2_500_000;
 const UNION = { loans: ['returns', 'edits'], invoices: ['history'] };
 // Quyền theo loại dữ liệu (api/_perms.js). Mặt hàng / nhật ký / bộ đếm: mọi người đã đăng nhập (bán hàng làm đổi tồn kho).
-const COLL_PERM = { sales: ['pos'], loans: ['loans'], invoices: ['invoices'], settlements: ['invoices'] }; // settlements = file quyết toán (mỗi sheet một bản ghi)
+const COLL_PERM = { sales: ['pos'], loans: ['loans'], invoices: ['invoices'], settlements: ['invoices'], loanCatalog: ['loans'] }; // settlements = file quyết toán (mỗi sheet một bản ghi); loanCatalog = danh mục thuốc vay (chia phần)
 const SETTING_PERM = { bank: ['bank'], suppliers: ['invoices', 'settings'], transfer: ['loans', 'settings'] };
 const allowed = (u, c, id) => (COLL_PERM[c] || (c === 'settings' ? SETTING_PERM[id] || ['settings'] : null) || [null]).some(p => !p || can(u, p));
 

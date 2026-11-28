@@ -10,10 +10,10 @@
 'use strict';
 (function (VM) {
   const URL_ = 'api/sync', BASE = 'vmhub.sync', DEV = 'vmhub.device';
-  const ARR = ['sales', 'loans', 'invoices', 'settlements', 'products', 'audit'];
+  const ARR = ['sales', 'loans', 'invoices', 'settlements', 'loanCatalog', 'products', 'audit'];
   const LOCAL_SETTINGS = ['counter', 'ai']; // mỗi máy một mã quầy riêng; AI chọn theo máy
   const UNION = { loans: ['returns', 'edits'], invoices: ['history'] };
-  const ORDER = ['products', 'settings', 'seq', 'sales', 'loans', 'settlements', 'invoices', 'audit'];
+  const ORDER = ['products', 'settings', 'seq', 'sales', 'loans', 'loanCatalog', 'settlements', 'invoices', 'audit'];
   const EVERY = 15e3, SOON = 1500, CHUNK = 300, CHUNK_BYTES = 1.8e6;
   // Không ai thao tác (chuột, phím, chạm, cuộn, máy quét) quá IDLE → ngừng tự hỏi máy chủ, để Neon được "ngủ"
   // (không tính giờ chạy) và Vercel bớt lượt gọi hàm. Thao tác lại → đồng bộ ngay. Thay đổi trên máy vẫn gửi lên như thường.

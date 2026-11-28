@@ -558,6 +558,32 @@ table.qf .t-title{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-s
 .qf-card .qf-up{margin-top:auto;background:var(--qc50);border-color:color-mix(in srgb,var(--qc) 30%,transparent);color:var(--qc)}
 .qf-card .qf-up:hover{background:color-mix(in srgb,var(--qc) 14%,var(--surface))}
 @media (max-width:767px){ .qf-books{grid-template-columns:1fr} }
+/* Danh mục thuốc vay (core/loancat.js) */
+.tag.lcat{background:var(--info-50);color:var(--info)}
+#lCat .cnt{margin-left:2px}
+#lCat.need{border-color:var(--warning);box-shadow:0 0 0 1px var(--warning) inset;color:var(--warning)}
+.lc-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:22px 12px;border:1px dashed var(--line);border-radius:14px;color:var(--muted)}
+.lc-empty>svg{color:var(--info)}
+.lc-empty b{color:var(--text);font-size:15px}
+.lc-empty span{font-size:13px;max-width:460px}
+.lc-empty .lc-up{margin-top:6px}
+.lc-file{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:var(--info-50)}
+.lc-file>svg{color:var(--info);flex:none}
+.lc-fn{flex:1;min-width:0}
+.lc-fn .t-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.lc-fn .t-sub{font-size:12px;color:var(--muted)}
+.lc-bar{display:flex;gap:8px;align-items:center;margin:12px 0 8px;flex-wrap:wrap}
+.lc-bar .grow{flex:1;min-width:200px}
+.lc-tw{max-height:340px;overflow:auto}
+table.lc-t{table-layout:fixed;width:100%}
+table.lc-t td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+table.lc-t .lc-c{width:120px}
+table.lc-t .lc-u{width:90px}
+.lc-stats{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}
+.lc-stats .bad{color:var(--danger)}
+.lc-stats .warn{color:var(--warning)}
+.nl-src b{font-weight:700}
+@media (max-width:767px){ table.lc-t .lc-c{width:86px} table.lc-t .lc-u{width:60px} }
 .so-ic{width:44px;height:44px;border-radius:12px;background:var(--primary-50);color:var(--primary);display:grid;place-items:center}
 .so-tag{align-self:flex-start;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--primary-100);color:var(--primary-700)}
 .so-tag.ok{background:var(--success-50);color:var(--success)}

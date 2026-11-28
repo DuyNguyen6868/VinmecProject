@@ -51,7 +51,8 @@
   function renderList(view, top, arg) {
     selected = new Set();
     if (TABS.includes(arg)) f.tab = arg;
-    top.innerHTML = `<button class="btn" id="lStats" title="Thuốc vay thường xuyên theo ngày / tuần / tháng, dự báo nhu cầu">${icon('trend')}<span class="label">Thống kê</span></button>
+    top.innerHTML = `<button class="btn" id="lCat" title="Danh mục thuốc vay: Mã thuốc · Tên thuốc · ĐVT (riêng với danh mục bán lẻ)">${icon('layers')}<span class="label">Danh mục vay</span><span class="cnt" id="lCatN"></span></button>
+      <button class="btn" id="lStats" title="Thuốc vay thường xuyên theo ngày / tuần / tháng, dự báo nhu cầu">${icon('trend')}<span class="label">Thống kê</span></button>
       <button class="btn hide-m" id="lPrint">${icon('printer')}<span class="label">In sổ</span></button>
       <button class="btn" id="lXls">${icon('download')}<span class="label">Xuất Excel</span></button>
       <button class="btn primary" id="lSap" title="Xuất danh sách cần điều chuyển theo cột của tool điều chuyển nội viện">${icon('sheet')}<span class="label">File điều chuyển SAP</span></button>`;
@@ -80,10 +81,21 @@
     $('#lXls').onclick = openExport;
     $('#lPrint').onclick = printBook;
     $('#lStats').onclick = () => VM.ui.go('loanstats');
+    $('#lCat').onclick = () => VM.loanCat.open(paintCat);
+    paintCat();
+    if (arg === 'catalog') setTimeout(() => VM.loanCat.open(paintCat), 30);
     draw();
     const key = e => { if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey && !typing()) { e.preventDefault(); VM.ui.go('loans/new'); } };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
+  }
+
+  function paintCat() {
+    const b = $('#lCat'); if (!b) return;
+    const i = VM.loanCat.info();
+    $('#lCatN').textContent = i ? VM.num(i.n) : '';
+    b.classList.toggle('need', !i);
+    b.title = i ? `Danh mục thuốc vay: ${i.file} · ${VM.num(i.n)} thuốc` : 'Chưa có danh mục thuốc vay – bấm để tải file (Mã thuốc · Tên thuốc · ĐVT)';
   }
 
   function inTab(v) {
@@ -254,10 +266,10 @@
       <div class="nl-sec nl-scan" id="nlScanBox">
         <div class="step-l">${icon('scan', 's')} Quét mã thuốc / vật tư</div>
         <div class="scan-row">
-          <div class="input-icon scan-in">${icon('scan')}<input class="input" id="lItem" autocomplete="off" placeholder="Quét mã vạch / DataMatrix hoặc gõ tên thuốc"></div>
+          <div class="input-icon scan-in">${icon('scan')}<input class="input" id="lItem" autocomplete="off" placeholder="Quét mã QR hoặc nhập tên thuốc"></div>
           <button class="btn icon" id="lScan" title="Quét bằng camera" aria-label="Quét bằng camera">${icon('qr')}</button>
         </div>
-        <div class="muted small">Quét xong sẽ hỏi số lượng. Quét lại cùng thuốc (cùng lô) thì cộng dồn.</div>
+        <div class="muted small nl-src">${(i => i ? `Tìm trong <b>danh mục thuốc vay</b> (${VM.num(i.n)} thuốc) và danh mục hàng.` : `Chưa có danh mục thuốc vay – <button type="button" class="linkbtn" id="nlCat">tải file danh mục</button> để quét / tìm đủ thuốc của kho.`)(VM.loanCat.info())} Quét xong sẽ hỏi số lượng; quét lại cùng thuốc (cùng lô) thì cộng dồn.</div>
       </div>
       <div class="nl-sec nl-qty hidden" id="nlQty" aria-live="polite"></div>
       <div class="nl-list" id="nlList">
@@ -271,10 +283,18 @@
     const item = $('#lItem');
     VM.ui.suggest(item, {
       min: 1,
-      items: q => VM.search(S().products, q, ['name', 'code', 'sap', 'ingredient'], 60).slice(0, 7).map(p => ({
-        html: `<span class="tag ${p.category}">${VM.store.CATEGORIES[p.category].short}</span><span class="nm">${esc(p.name)}</span><span class="sub">${esc(VM.store.baseUnit(p).name)}</span>`,
-        pick: () => askQty(p),
-      })),
+      items: q => {
+        // thuốc trong danh mục vay (tìm nhanh) + mặt hàng bán lẻ không có trong danh mục vay, xếp chung theo điểm
+        const cs = VM.loanCat.search(q, 7).map(x => ({ c: x.item, s: x.s }));
+        const ps = pool().map(p => ({ p, s: Math.max(...['name', 'code', 'sap', 'ingredient'].map(k => VM.fuzzyScore(q, p[k]))) })).filter(x => x.s >= 60);
+        return cs.concat(ps).sort((a, b) => b.s - a.s).slice(0, 7).map(x => x.c ? {
+        html: `<span class="tag lcat" title="Danh mục thuốc vay">Vay</span><span class="nm">${esc(x.c.name)}</span><span class="sub">${esc(x.c.unit || '—')} · <span class="mono">${esc(x.c.code)}</span></span>`,
+        pick: () => askQty(VM.loanCat.productOf(x.c), null, null, x.c),
+      } : {
+        html: `<span class="tag ${x.p.category}">${VM.store.CATEGORIES[x.p.category].short}</span><span class="nm">${esc(x.p.name)}</span><span class="sub">${esc(VM.store.baseUnit(x.p).name)}</span>`,
+        pick: () => askQty(x.p),
+      });
+      },
       beforeEnter: raw => handleScan(raw),
     });
     item.addEventListener('keydown', e => {
@@ -285,15 +305,31 @@
     $('#lScan').onclick = () => openScanner(code => { if (!handleScan(code)) { item.value = code; item.focus(); VM.ui.toast('Không tìm thấy mã trong danh mục – sửa thành tên thuốc rồi Enter để ghi hàng ngoài danh mục', 'warn', 5000); } });
     $('#nlDone').onclick = finishScan;
     $('#nlCancel').onclick = cancelDraft;
+    if ($('#nlCat')) $('#nlCat').onclick = () => VM.loanCat.open(() => { if (D && D.step === 'scan' && !pend) drawScan(); });
     drawItems();
     setTimeout(() => { if ($('#lItem') && !pend) $('#lItem').focus(); }, 60);
   }
 
+  // Mặt hàng bán lẻ KHÔNG có trong danh mục thuốc vay (có rồi thì tìm theo danh mục vay – tên / ĐVT của kho)
+  let poolCache = { rev: -1, list: [] };
+  function pool() {
+    if (poolCache.rev === S().meta.rev) return poolCache.list;
+    const has = VM.loanCat.items().length;
+    poolCache = { rev: S().meta.rev, list: S().products.filter(p => !has || !VM.loanCat.forProduct(p)) };
+    return poolCache.list;
+  }
+  // Mã quét được → { p: mặt hàng bán lẻ, g: GS1 DataMatrix, c: thuốc trong danh mục vay } (null nếu không khớp gì)
+  function findScan(raw) {
+    const r = VM.store.matchScan(raw);
+    let p = r && r.product, g = r && r.gs1, c = p ? VM.loanCat.forProduct(p) : null;
+    if (!p && !g) { c = VM.loanCat.scan(raw); if (c) p = VM.loanCat.productOf(c); }
+    return p || c || g ? { p: p || null, g: g || null, c: c || null } : null;
+  }
   // Mã quét được → hỏi số lượng. Trả về true nếu đã xử lý.
   function handleScan(raw) {
-    const r = VM.store.matchScan(raw);
-    if (r && r.product) { askQty(r.product, r.gs1); return true; }
-    if (r && r.gs1) { VM.ui.toast(`Mã GTIN ${r.gs1.gtin} chưa có trong danh mục – gõ tên thuốc rồi Enter để ghi hàng ngoài danh mục`, 'warn', 6000); const i = $('#lItem'); if (i) { i.value = ''; i.focus(); } return true; }
+    const r = findScan(raw);
+    if (r && (r.p || r.c)) { askQty(r.p, r.g, null, r.c); return true; }
+    if (r && r.g) { VM.ui.toast(`Mã GTIN ${r.g.gtin} chưa có trong danh mục – gõ tên thuốc rồi Enter để ghi hàng ngoài danh mục`, 'warn', 6000); const i = $('#lItem'); if (i) { i.value = ''; i.focus(); } return true; }
     return false;
   }
 
@@ -301,23 +337,24 @@
   // (chính xác) > danh mục (chỉ gợi ý, phải kiểm tra với hộp thật) > dược sĩ tự nhập. HSD gõ DDMMYY (221126) hay dd/mm/yyyy đều được.
   const lotSrcOf = (g, p) => g && (g.lot || g.expiry) ? 'gs1' : p && (p.lot || p.expiry) ? 'catalog' : 'manual';
   const expHint = v => { const d = VM.parseDate(v); return !String(v || '').trim() ? '' : d ? `${VM.fmtDate(d)} · DDMMYY ${VM.ddmmyy(d)}` : 'Chưa đọc được – gõ DDMMYY, VD 221126'; };
-  function askQty(p, g, manualName) {
+  // c = thuốc trong danh mục thuốc vay (core/loancat.js): tên + ĐVT lấy theo danh mục vay, mã thuốc ghi vào cả Mã hàng và Mã SAP
+  function askQty(p, g, manualName, c) {
     const lot = (g && g.lot) || (p && p.lot) || '';
-    pend = { p, g, name: p ? p.name : manualName, lot, expiry: (g && g.expiry) || (p && p.expiry) || '', lotSrc: lotSrcOf(g, p) };
+    pend = { p, g, c: c || null, name: c ? c.name : p ? p.name : manualName, lot, expiry: (g && g.expiry) || (p && p.expiry) || '', lotSrc: lotSrcOf(g, p) };
     const ex = findItem(pend);
-    const base = p ? VM.store.baseUnit(p) : null;
-    const big = p ? p.units.filter(x => x.factor > 1).sort((a, b) => b.factor - a.factor)[0] : null;
+    const base = c ? (c.unit ? { name: c.unit } : null) : p ? VM.store.baseUnit(p) : null;
+    const big = p && !c ? p.units.filter(x => x.factor > 1).sort((a, b) => b.factor - a.factor)[0] : null;
     $('#nlScanBox').classList.add('hidden');
     const box = $('#nlQty');
     box.classList.remove('hidden');
     box.innerHTML = `
-      <div class="picked ${p ? '' : 'warn'}">${icon(p ? 'checkc' : 'alert', 's')}<div><b>${esc(pend.name)}</b>
-        <small>${p ? `ĐVT theo danh mục: <b>${esc(base.name)}</b>${big ? ` (1 ${esc(unitL(big.name))} = ${num(big.factor)} ${esc(unitL(base.name))})` : ''}${g ? ' · đọc từ DataMatrix' : ''}` : 'Không có trong danh mục – ĐVT mặc định Viên, đổi ở ô ĐVT nếu khác. Mã SAP bổ sung sau ở trang chi tiết mã vay.'}</small>
+      <div class="picked ${p || c ? '' : 'warn'}">${icon(p || c ? 'checkc' : 'alert', 's')}<div><b>${esc(pend.name)}</b>
+        <small>${c ? `Danh mục thuốc vay · mã <b class="mono">${esc(c.code)}</b> · ${base ? `ĐVT <b>${esc(base.name)}</b>` : 'danh mục chưa ghi ĐVT – chọn ở ô ĐVT'}${g ? ' · đọc từ DataMatrix' : ''}` : p ? `ĐVT theo danh mục: <b>${esc(base.name)}</b>${big ? ` (1 ${esc(unitL(big.name))} = ${num(big.factor)} ${esc(unitL(base.name))})` : ''}${g ? ' · đọc từ DataMatrix' : ''}` : 'Không có trong danh mục – ĐVT mặc định Viên, đổi ở ô ĐVT nếu khác. Mã SAP bổ sung sau ở trang chi tiết mã vay.'}</small>
         ${ex ? `<small class="nl-ex">${icon('info', 's')} Đã có ${num(ex.qty)} ${esc(unitL(ex.unit))} trong mã vay – số nhập sẽ cộng thêm</small>` : ''}</div></div>
       <div class="step-l">Số lượng vay <span class="req">*</span></div>
       <div class="qty-row">
         <div class="stepper big"><button type="button" id="lDec" aria-label="Giảm">${icon('minus', 's')}</button><input id="lQty" inputmode="numeric" value="1" aria-label="Số lượng"><button type="button" id="lInc" aria-label="Tăng">${icon('plus', 's')}</button></div>
-        ${p ? `<div class="unit-fix"><b>${esc(base.name)}</b><small>ĐVT nhỏ nhất</small></div>` : `<div class="unit-free"><small>ĐVT</small>${VM.ui.unitPick('Viên', 'id="lUnitIn"')}</div>`}
+        ${base ? `<div class="unit-fix"><b>${esc(base.name)}</b><small>${c ? 'ĐVT theo danh mục vay' : 'ĐVT nhỏ nhất'}</small></div>` : `<div class="unit-free"><small>ĐVT</small>${VM.ui.unitPick('Viên', 'id="lUnitIn"')}</div>`}
       </div>
       <div class="lot-row">
         <div class="field"><label for="lLot">Số lô (LOT)</label><input class="input mono" id="lLot" autocomplete="off" value="${esc(pend.lot)}" placeholder="In trên hộp"></div>
@@ -333,7 +370,7 @@
     $('#lInc').onclick = () => step(1); $('#lDec').onclick = () => step(-1);
     qty.onfocus = () => qty.select();
     qty.onkeydown = e => {
-      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (!p && !$('#lUnitIn').value.trim() && /^\d{1,5}$/.test(qty.value.trim())) $('#lUnitIn').focus(); else if (pend.lotSrc !== 'gs1' && /^\d{1,5}$/.test(qty.value.trim())) { $('#lLot').focus(); $('#lLot').select(); } else commitQty(); }
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if ($('#lUnitIn') && !$('#lUnitIn').value.trim() && /^\d{1,5}$/.test(qty.value.trim())) $('#lUnitIn').focus(); else if (pend.lotSrc !== 'gs1' && /^\d{1,5}$/.test(qty.value.trim())) { $('#lLot').focus(); $('#lLot').select(); } else commitQty(); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); step(1); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); step(-1); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeQty(); }
@@ -349,17 +386,20 @@
     setTimeout(() => { qty.focus(); qty.select(); }, 20);
   }
 
-  const findItem = x => D.items.find(it => x.p ? it.productId === x.p.id && (it.lot || '') === (x.lot || '') : !it.productId && VM.normalize(it.name) === VM.normalize(x.name));
+  const sameLot = (it, x) => (it.lot || '') === (x.lot || '');
+  const findItem = x => D.items.find(it => x.c ? it.lcat && it.itemCode === x.c.code && sameLot(it, x)
+    : x.p ? !it.lcat && it.productId === x.p.id && sameLot(it, x)
+    : !it.productId && !it.itemCode && VM.normalize(it.name) === VM.normalize(x.name));
 
   function commitQty() {
     if (!pend) return true;
     const raw = $('#lQty').value.trim();
     // Máy quét bắn mã vào ô số lượng (chưa bấm Enter cho thuốc trước) → thuốc trước giữ SL 1, mã mới là thuốc tiếp theo
     if (!/^\d{1,5}$/.test(raw) && raw.length >= 6) {
-      const r = VM.store.matchScan(raw);
-      if (r && (r.product || r.gs1)) {
+      const r = findScan(raw);
+      if (r) {
         const prev = pend.name;
-        if (pend.p || ($('#lUnitIn') && $('#lUnitIn').value.trim())) { addItem(pend, 1); VM.ui.toast(`Đã thêm ${prev} với số lượng 1 – sửa trong danh sách nếu cần`, 'warn', 5000); }
+        if (!$('#lUnitIn') || $('#lUnitIn').value.trim()) { addItem(pend, 1); VM.ui.toast(`Đã thêm ${prev} với số lượng 1 – sửa trong danh sách nếu cần`, 'warn', 5000); }
         closeQty(true);
         handleScan(raw);
         return false;
@@ -368,7 +408,7 @@
     const n = /^\d{1,5}$/.test(raw) ? +raw : NaN;
     const err = m => { const e = $('#nqErr'); e.innerHTML = icon('alert', 's') + '<span>' + esc(m) + '</span>'; e.classList.remove('hidden'); return false; };
     if (!(n > 0)) { $('#lQty').focus(); return err('Số lượng phải là số nguyên từ 1 trở lên'); }
-    if (!pend.p && !$('#lUnitIn').value.trim()) { $('#lUnitIn').focus(); return err('Nhập đơn vị tính cho hàng ngoài danh mục'); }
+    if ($('#lUnitIn') && !$('#lUnitIn').value.trim()) { $('#lUnitIn').focus(); return err(pend.c ? 'Chọn đơn vị tính cho thuốc này' : 'Nhập đơn vị tính cho hàng ngoài danh mục'); }
     const lotV = $('#lLot').value.trim(), expV = $('#lExp').value.trim(), exp = VM.parseDate(expV);
     if (expV && !exp) { $('#lExp').focus(); return err('Hạn dùng chưa đọc được – gõ DDMMYY (VD 221126) hoặc dd/mm/yyyy'); }
     if (lotV !== (pend.lot || '') || exp !== (pend.expiry || '')) pend.lotSrc = 'manual';
@@ -384,7 +424,9 @@
     if (ex) { ex.qty += n; key = ex.key; }
     else {
       key = VM.uid('d_');
-      D.items.push({ key, productId: x.p ? x.p.id : '', itemCode: x.p ? x.p.code : '', sap: x.p ? (x.p.sap || '') : '', name: x.name, unit: x.p ? VM.store.baseUnit(x.p).name : $('#lUnitIn').value.trim(), qty: n, lot: x.lot, expiry: x.expiry, gs1: !!x.g, lotSrc: x.lotSrc || 'manual' });
+      const c = x.c, unitIn = $('#lUnitIn') ? $('#lUnitIn').value.trim() : '';
+      D.items.push({ key, productId: x.p ? x.p.id : '', itemCode: c ? c.code : x.p ? x.p.code : '', sap: c ? c.code : x.p ? (x.p.sap || '') : '', name: x.name,
+        unit: c ? (c.unit || unitIn) : x.p ? VM.store.baseUnit(x.p).name : unitIn, qty: n, lot: x.lot, expiry: x.expiry, gs1: !!x.g, lotSrc: x.lotSrc || 'manual', lcat: !!c });
     }
     draftSave();
     drawItems(key);
@@ -405,7 +447,7 @@
     if (!n) { $('#nlItems').innerHTML = `<div class="nl-empty">${icon('scan')}<b>Chưa có thuốc nào</b><span>Quét mã trên hộp thuốc để bắt đầu</span></div>`; return; }
     $('#nlItems').innerHTML = D.items.map((x, i) => `<div class="nl-row ${x.key === flashKey ? 'flash' : ''}" data-k="${x.key}">
         <span class="nl-i">${i + 1}</span>
-        <div class="nl-nm"><b>${esc(x.name)}</b>${x.productId ? '' : '<small class="nl-warn">Ngoài danh mục</small>'}
+        <div class="nl-nm"><b>${esc(x.name)}</b>${x.productId || x.itemCode ? '' : '<small class="nl-warn">Ngoài danh mục</small>'}
           <div class="nl-lot ${x.lot && x.expiry ? '' : 'miss'}"><label>LOT<input class="input mono" data-lot value="${esc(x.lot || '')}" aria-label="Số lô ${esc(x.name)}" placeholder="—"></label><label>HSD<input class="input mono" data-exp value="${x.expiry ? VM.ddmmyy(x.expiry) : ''}" inputmode="numeric" aria-label="Hạn dùng ${esc(x.name)} (DDMMYY)" placeholder="DDMMYY"></label>${x.lotSrc === 'catalog' ? '<span class="nl-chk" title="LOT / HSD lấy từ danh mục – kiểm tra với hộp thật">kiểm tra</span>' : ''}</div></div>
         <div class="stepper"><button type="button" data-dec aria-label="Giảm">${icon('minus', 's')}</button><input data-q value="${x.qty}" inputmode="numeric" aria-label="Số lượng ${esc(x.name)}"><button type="button" data-inc aria-label="Tăng">${icon('plus', 's')}</button></div>
         <span class="nl-u">${esc(unitL(x.unit))}</span>
@@ -531,7 +573,7 @@
     const u = VM.store.currentUser(), code = VM.store.loanCode(), at = VM.iso(), conf = D.confirmed;
     D.items.forEach((x, i) => S().loans.push({
       id: VM.uid('l_'), group: code, line: i + 1, code: `${code}/${i + 1}`, createdAt: at, createdBy: u.name, from: D.from, to: D.to,
-      productId: x.productId, itemCode: x.itemCode, sap: x.sap, name: x.name, unit: x.unit, qty: x.qty, lot: x.lot, expiry: x.expiry,
+      productId: x.productId, itemCode: x.itemCode, sap: x.sap, name: x.name, unit: x.unit, qty: x.qty, lot: x.lot, expiry: x.expiry, ...(x.lcat ? { lcat: true } : {}),
       borrower: D.borrower, lender: D.lender, note: '', confirmedBy: conf ? D.lender : '', confirmedAt: conf ? at : '', returns: [], cancelled: false,
     }));
     const n = D.items.length;
@@ -774,7 +816,7 @@
       const units = p ? p.units.slice().sort((a, b) => a.factor - b.factor) : [];
       const u = units.find(x => VM.normalize(x.name) === VM.normalize(l.unit));
       if (u && units.length) { qty = rem * u.factor; unit = units[0].name; if (u.factor !== 1) conv = `${num(rem)} ${l.unit} × ${u.factor}`; }
-      else if (units.length && VM.normalize(units[0].name) !== VM.normalize(l.unit)) conv = '?';
+      else if (units.length && VM.normalize(units[0].name) !== VM.normalize(l.unit) && !l.lcat) conv = '?';
     }
     const errs = [];
     if (!sap) errs.push('Thiếu mã SAP');
@@ -783,7 +825,7 @@
     if (!(qty > 0)) errs.push('Số lượng = 0');
     if (conv === '?') errs.push(`Không quy đổi được “${l.unit}” về ĐVT nhỏ nhất – kiểm tra danh mục`);
     // DATE theo DDMMYY (VD 221126) – định dạng tool điều chuyển nhận, giữ dạng chữ để không mất số 0 đầu (051126)
-    const row = [sap, (p && p.name) || l.name, qty, l.from, l.to, cfg.fillLot ? (l.lot || '') : '', cfg.fillLot ? VM.ddmmyy(l.expiry) : '', cfg.plant, cfg.fundsCenter];
+    const row = [sap, (!l.lcat && p && p.name) || l.name, qty, l.from, l.to, cfg.fillLot ? (l.lot || '') : '', cfg.fillLot ? VM.ddmmyy(l.expiry) : '', cfg.plant, cfg.fundsCenter];
     const lotMiss = cfg.fillLot && (!l.lot || !l.expiry);
     return { l, row, unit, conv: conv === '?' ? '' : conv, errs, lotMiss };
   }
@@ -947,7 +989,7 @@
     tourKey: () => mode === 'list' ? 'loans' : 'loans:' + mode,
     tour: () => mode === 'new' ? [
       { el: '#nlSteps', title: 'Tạo mã vay trong 2 bước', text: '<b>1.</b> Quét lần lượt từng thuốc và nhập số lượng. <b>2.</b> Ghi người vay, người cho vay rồi lưu. Bấm số <b>1</b> / <b>2</b> để chuyển qua lại giữa hai bước.' },
-      { el: '#nlScanBox', title: 'Quét mã thuốc', text: 'Quét mã vạch / DataMatrix trên hộp hoặc gõ 1–2 chữ tên thuốc. Quét xong sẽ hiện ô <b>số lượng</b> – nhập rồi bấm <kbd>Enter</kbd>. ĐVT tự lấy theo thuốc.' },
+      { el: '#nlScanBox', title: 'Quét mã thuốc', text: 'Quét mã QR trên hộp hoặc gõ 1–2 chữ tên thuốc (tìm trong danh mục thuốc vay và danh mục hàng). Quét xong sẽ hiện ô <b>số lượng</b> – nhập rồi bấm <kbd>Enter</kbd>. ĐVT tự lấy theo thuốc.' },
       { el: '#nlList', title: 'Danh sách thuốc', text: 'Mỗi thuốc đã quét nằm ở đây. Sửa số lượng bằng nút − / + hoặc bấm 🗑 để bỏ. Quét lại cùng thuốc thì số lượng được cộng dồn.' },
       { el: '#nlDone', title: 'Hoàn thành vay thuốc', text: 'Quét đủ thuốc thì bấm nút này (hoặc <kbd>Ctrl+Enter</kbd>) để sang bước ghi người vay / người cho vay.' },
     ] : mode === 'detail' ? [
@@ -960,6 +1002,7 @@
       { el: '#lKpis', title: 'Việc cần xử lý', text: 'Số mã vay chưa gạch, quá hạn, chờ xác nhận. Bấm vào ô để lọc nhanh.' },
       { el: '#lTabs', title: 'Lọc mã vay', text: 'Chưa gạch, quá hạn, chờ xác nhận… Số trên mỗi tab là số mã vay.' },
       { el: '#lTable', title: 'Danh sách theo mã vay', text: 'Mỗi dòng là một mã vay: vay bao nhiêu thuốc, số lượng, ai vay – ai cho vay. <b>Bấm vào dòng</b> để mở trang chi tiết (thông số, lịch sử từng thuốc). Tick nhiều mã vay để gạch sổ hàng loạt.' },
+      { el: '#lCat', title: 'Danh mục thuốc vay', text: 'Tải file danh mục đầy đủ thuốc của kho (<b>Mã thuốc · Tên thuốc · Đơn vị tính</b>, cột khác bỏ qua). Khi tạo mã vay, quét / gõ tên sẽ tìm trong danh mục này. Tải 1 lần là mọi máy cùng cơ sở đều có.' },
       { el: '#lSap', title: 'File điều chuyển SAP', text: 'Xem trước rồi tải Excel hoặc copy dán thẳng vào tool điều chuyển. Không chọn mã vay nào thì lấy tất cả thuốc đang mở.' },
     ],
     // Không có mục con trên rèm (bỏ theo yêu cầu khoa 19/11/2026): nút "Tạo mã vay mới", KPI và tab lọc đã nằm ngay trên màn

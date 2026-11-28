@@ -89,6 +89,7 @@
       sales: [],
       loans: [],
       invoices: [],
+      loanCatalog: [], // danh mục thuốc vay (core/loancat.js): mã · tên · ĐVT, chia phần ≤ 180 KB / bản ghi
       settlements: [], // file quyết toán đã nhập: mỗi sheet (= một sổ OPD / IPD) một bản ghi, dùng để tự xếp hóa đơn vào sổ
       seq: { bankDefault: 1, loan48: 1, lotFill: 1 },
       audit: [],
@@ -339,7 +340,7 @@
     // Kho HO2 là kho của toàn bệnh viện, không thuộc Khoa Dược → bỏ khỏi danh sách kho (bản cũ có sẵn trong dữ liệu mẫu)
     if (Array.isArray(s.settings.stores)) s.settings.stores = s.settings.stores.filter(x => !/^H[O0]2$/i.test(String(x.code || '').trim()));
     s.aiStats = Object.assign(blankStats(), s.aiStats || {});
-    ['staff', 'products', 'sales', 'loans', 'invoices', 'settlements', 'audit'].forEach(k => { if (!Array.isArray(s[k])) s[k] = k === 'staff' ? base.staff : []; });
+    ['staff', 'products', 'sales', 'loans', 'invoices', 'settlements', 'loanCatalog', 'audit'].forEach(k => { if (!Array.isArray(s[k])) s[k] = k === 'staff' ? base.staff : []; });
     s.seq = s.seq || {};
     s.meta = Object.assign({ rev: 0 }, s.meta || {});
     // Dữ liệu mẫu tạo trước khi có màn Thống kê vay: bổ sung lịch sử vay mẫu một lần (vẫn xóa được bằng "Xóa dữ liệu mẫu")
