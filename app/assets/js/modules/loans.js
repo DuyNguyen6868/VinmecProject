@@ -764,18 +764,26 @@
       body: `<div class="form-grid">
         <div class="field c6 half"><label>Mã SAP</label><input class="input mono" id="eSap" value="${esc(l.sap || '')}"></div>
         <div class="field c6 half"><label>Số lô</label><input class="input mono" id="eLot" value="${esc(l.lot || '')}"></div>
-        <div class="field c6 half"><label>Hạn dùng</label><input class="input" type="date" id="eExp" value="${esc((l.expiry || '').slice(0, 10))}"></div>
+        <div class="field c6 half"><label for="eExp">Hạn dùng (DATE)</label><input class="input mono" id="eExp" autocomplete="off" inputmode="numeric" value="${l.expiry ? VM.ddmmyy(l.expiry) : ''}" placeholder="DDMMYY, VD 221126"><small class="hint" id="eExpHint">${expHint(l.expiry)}</small></div>
         <div class="field c12"><label>Ghi chú / lưu ý</label><input class="input" id="eNote" value="${esc(l.note || '')}" placeholder="VD: Khách cần gấp"></div></div>`,
       foot: `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('check', 's')} Lưu thông số</button>`,
       onMount(el, close) {
         const q = s => el.querySelector(s);
         q('[data-x]').onclick = () => close();
+        // HSD gõ DDMMYY (221126) như ở màn tạo mã vay / file điều chuyển; dd/mm/yyyy cũng được. Lưu dạng yyyy-mm-dd như cũ.
+        const expIn = q('#eExp'), expHintEl = q('#eExpHint');
+        expIn.oninput = () => { expIn.classList.remove('bad'); expHintEl.textContent = expHint(expIn.value); };
+        expIn.onblur = () => { const d = VM.parseDate(expIn.value.trim()); if (d) { expIn.value = VM.ddmmyy(d); expHintEl.textContent = expHint(d); } };
+        el.querySelectorAll('#eSap, #eLot, #eExp, #eNote').forEach(i => { i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); q('[data-ok]').click(); } }; });
         q('[data-ok]').onclick = () => {
-          const nv = { sap: q('#eSap').value.trim(), lot: q('#eLot').value.trim(), expiry: q('#eExp').value, note: q('#eNote').value.trim() };
+          const expV = expIn.value.trim(), exp = VM.parseDate(expV);
+          if (expV && !exp) { expIn.classList.add('bad'); expIn.focus(); expIn.select(); expHintEl.textContent = 'Chưa đọc được – gõ DDMMYY, VD 221126'; return VM.ui.toast('Hạn dùng chưa đọc được – gõ DDMMYY (VD 221126) hoặc dd/mm/yyyy', 'warn', 4000); }
+          const nv = { sap: q('#eSap').value.trim(), lot: q('#eLot').value.trim(), expiry: exp, note: q('#eNote').value.trim() };
           const labels = { sap: 'mã SAP', lot: 'số lô', expiry: 'hạn dùng', note: 'ghi chú' };
           const changed = Object.keys(nv).filter(k => String(l[k] || '').slice(0, k === 'expiry' ? 10 : undefined) !== nv[k]);
           if (!changed.length) { close(); return; }
           changed.forEach(k => { l[k] = nv[k]; });
+          if (changed.includes('lot') || changed.includes('expiry')) l.lotSrc = 'manual'; // dược sĩ đã soát với hộp thật
           const what = changed.map(k => labels[k]).join(', '), by = VM.store.currentUser().name;
           (l.edits = l.edits || []).push({ at: VM.iso(), by, what });
           VM.store.log('Sửa thông số mã vay', 'Sổ vay', `${l.name} · ${what}`, l.code);

@@ -372,7 +372,7 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
   - Mã vay đã gạch sổ / đã hủy: cả dòng mờ (`opacity .45`, pill xám), rê chuột thì rõ lại; thẻ thuốc đã xong ở trang chi tiết cũng mờ.
   - **Vị trí trạng thái cố định** (góp ý của khoa 23/11/2026): cột Trạng thái là `.st-slots` 2 ô – ô trái cố định cho "Quá hạn" (trống nếu không quá hạn), ô phải cho trạng thái chính; cột thao tác `.act-slots` – ô trái "Xác nhận", ô phải luôn là **Gạch sổ / Đã gạch sổ / Đã hủy**. Dòng chỉ có 1 trạng thái vẫn giữ đúng chỗ. Trang chi tiết dùng cùng cách xếp. Điện thoại: ô trống ẩn, xếp dọc.
   - **Cảnh báo chưa gạch sổ sau 2 ngày** (`loanOverdueHours` = 48, `VM.store.overdueText()` → "2 ngày"): KPI "Quá 2 ngày chưa gạch", Tổng quan, Cài đặt.
-  - `#/loans/VAY-…` – chi tiết mã vay: thông tin chung, nút Xác nhận đã giao / Gạch sổ cả mã vay / Hủy mã vay (khi chưa thuốc nào được gạch), In phiếu, File điều chuyển SAP của riêng mã vay. Mỗi thuốc một thẻ: **thông số** (mã SAP, mã hàng, lô, HSD, ghi chú – sửa bằng "Sửa thông số", ghi vào `edits`), **lịch sử truy xuất** (ghi sổ, xác nhận, xuất file điều chuyển, sửa thông số, từng lần gạch sổ), Gạch sổ (từng phần), Hủy thuốc này.
+  - `#/loans/VAY-…` – chi tiết mã vay: thông tin chung, nút Xác nhận đã giao / Gạch sổ cả mã vay / Hủy mã vay (khi chưa thuốc nào được gạch), In phiếu, File điều chuyển SAP của riêng mã vay. Mỗi thuốc một thẻ: **thông số** (mã SAP, mã hàng, lô, HSD, ghi chú – sửa bằng "Sửa thông số", ghi vào `edits`; ô Hạn dùng (DATE) gõ **`DDMMYY`** như màn tạo mã vay – 28/11/2026, trước là ô chọn ngày mm/dd/yyyy của trình duyệt; dd/mm/yyyy cũng được, ngày sai bị chặn, Enter ở mọi ô = lưu; sửa lô / HSD → `lotSrc: manual`), **lịch sử truy xuất** (ghi sổ, xác nhận, xuất file điều chuyển, sửa thông số, từng lần gạch sổ), Gạch sổ (từng phần), Hủy thuốc này.
   - Trạng thái mã vay (`voucherStatus`): `cancelled` nếu mọi thuốc bị hủy; `settled` nếu mọi thuốc còn hiệu lực đã gạch; `partial` nếu có thuốc đã gạch (một phần hoặc đủ); `pending` nếu còn thuốc chưa xác nhận; còn lại `open`. Mã vay quá hạn khi có thuốc quá hạn.
   - Badge, rèm, Tổng quan, màn chọn nghiệp vụ đều đếm theo **mã vay**. File điều chuyển SAP vẫn mỗi thuốc 1 dòng.
 - **Sổ theo file quyết toán** (góp ý của khoa 26/11/2026, thay bước "chọn sổ trước khi quét" ngày 23/11): sổ Ngoại trú (OPD) / Nội trú (IPD) của hóa đơn **dựa vào file quyết toán**, dược sĩ không phải chọn trước khi quét.
@@ -585,6 +585,11 @@ Mức cảnh báo của `backup.status()`:
   - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools. `api/sync` kiểm tra quyền theo **loại** bản ghi (đơn bán / sổ vay / hóa đơn / từng mục cài đặt) nhưng chưa kiểm tra từng thao tác bên trong (VD hủy đơn của người khác – `cancel_any` – vẫn chỉ chặn ở giao diện); máy chủ tin nội dung bản ghi do máy đã đăng nhập gửi lên.
 
 ## 8. Nhật ký thay đổi
+
+### 28/11/2026 – Sổ vay: "Sửa thông số" nhập Hạn dùng dạng DDMMYY (nhánh `Duy`)
+
+- Góp ý của khoa: ô Hạn dùng (= DATE của file điều chuyển) trong hộp Sửa thông số là ô chọn ngày của trình duyệt (mm/dd/yyyy) → đổi thành ô chữ gõ `DDMMYY` (hiện sẵn HSD cũ dạng `DDMMYY`, dòng gợi ý dd/mm/yyyy · DDMMYY, rời ô tự chuẩn về `DDMMYY`). Lưu vẫn là `yyyy-mm-dd`.
+- Kiểm tra (dev.mjs + SQLite tạm, gõ bằng bàn phím trong trình duyệt): HSD cũ hiện `281028`; gõ `321326` + Enter → viền đỏ + báo, không lưu; gõ `051127` + Enter → lưu 2027-11-05, lịch sử "hạn dùng", trang chi tiết hiện `05/11/2027 051127`; mở lại hiện `051127`, lưu `05/11/2027` (cùng ngày) không ghi sửa; không lỗi JS.
 
 ### 28/11/2026 – Danh mục thuốc vay: tải 1 lần, máy khác không cần tải lại (nhánh `Duy`)
 
