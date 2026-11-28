@@ -341,6 +341,10 @@
     if (Array.isArray(s.settings.stores)) s.settings.stores = s.settings.stores.filter(x => !/^H[O0]2$/i.test(String(x.code || '').trim()));
     s.aiStats = Object.assign(blankStats(), s.aiStats || {});
     ['staff', 'products', 'sales', 'loans', 'invoices', 'settlements', 'loanCatalog', 'audit'].forEach(k => { if (!Array.isArray(s[k])) s[k] = k === 'staff' ? base.staff : []; });
+    // Mặt hàng mẫu tạo trước khi có cờ demo (máy mở app từ trước 28/11/2026): nhận ra theo đúng mã + tên của bộ dữ liệu mẫu, chưa nối
+    // danh mục chung → gắn demo để lần nối máy chủ bỏ đi, không gửi lên thành hàng thừa (đã xảy ra 28/11/2026: 41 mặt hàng quay lại sau khi dọn).
+    const demoKey = new Set(base.products.map(p => p.code + '|' + p.name));
+    s.products.forEach(p => { if (p && !p.demo && !p.drugId && demoKey.has(p.code + '|' + p.name)) p.demo = true; });
     s.seq = s.seq || {};
     s.meta = Object.assign({ rev: 0 }, s.meta || {});
     // Dữ liệu mẫu tạo trước khi có màn Thống kê vay: bổ sung lịch sử vay mẫu một lần (vẫn xóa được bằng "Xóa dữ liệu mẫu")

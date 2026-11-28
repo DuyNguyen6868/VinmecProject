@@ -166,6 +166,9 @@ export async function POST(req) {
         if (live && x.c !== 'audit') ops.push([`UPDATE sync_rows SET deleted = 1, data = '{}', rev = ${REV}, updated_at = $4, updated_by = $5 WHERE facility = $1 AND coll = $2 AND id = $3`, [fac, x.c, x.id, t, by]]);
         continue;
       }
+      // Mặt hàng đã bị xóa trên máy chủ (Xóa mặt hàng / dọn hàng mẫu) không được máy cũ gửi ngược lên làm sống lại –
+      // trừ khi là thuốc của danh mục chung (có drugId: thêm lại thuốc cùng mã). Phản hồi trả bản đã xóa → máy đó bỏ theo.
+      if (x.c === 'products' && prev && +prev.deleted && !x.d.drugId) continue;
       if (x.c === 'audit') {
         if (!prev) ops.push([`INSERT INTO sync_rows ${COLS} VALUES ${VALS} ON CONFLICT (facility, coll, id) DO NOTHING`, [fac, x.c, x.id, JSON.stringify(x.d), 0, 0, dev, '', t, by]]);
         continue;

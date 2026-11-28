@@ -585,6 +585,11 @@ Mức cảnh báo của `backup.status()`:
 
 ## 8. Nhật ký thay đổi
 
+### 28/11/2026 – Danh mục còn đúng 516 thuốc của khoa, máy cũ không gửi lại hàng mẫu đã xóa (nhánh `Duy`)
+
+- Sau lần dọn buổi sáng, 41 mặt hàng mẫu cũ (OTC001–013, TPCN01–09, VTYT01–08, KH001–011) quay lại danh mục OCP2 (557 thay vì 516): 1 máy của TK01 mở app trước khi bản sửa `demo: true` được deploy, mặt hàng mẫu trên máy đó không có cờ `demo` nên lần nối gửi lên lại. Không đơn bán / mã vay nào dùng chúng. Đã sao lưu (`data/sao-luu-mat-hang-thua_2026-11-28.json`, ngoài git) rồi đánh dấu xóa trên Neon → còn 516 mặt hàng = 516 thuốc trong `drugs`.
+- **Chặn tái diễn:** `api/sync.js` không cho bản ghi `products` đã `deleted=1` sống lại khi bản gửi lên không có `drugId` (phản hồi trả bản đã xóa → máy đó bỏ theo); `migrate()` gắn `demo: true` cho mặt hàng chưa nối danh mục chung có đúng mã + tên của bộ dữ liệu mẫu (máy mở app từ trước).
+
 ### 28/11/2026 – Danh mục thuốc vay ở Sổ vay (nhánh `Duy`)
 
 - Tải file danh mục đầy đủ thuốc của kho (Mã thuốc · Tên thuốc · Đơn vị tính; bỏ cột "Đã có mã QR"), dùng khi quét / tìm thuốc lúc tạo mã vay – xem §4 "Danh mục thuốc vay". Collection đồng bộ mới `loanCatalog` (quyền `loans`) trong `core/sync.js` + `api/sync.js`: **deploy app và `api/` cùng lúc** (máy chủ cũ trả 400 cho cả lô có `loanCatalog`). Ô quét đổi chữ thành "Quét mã QR hoặc nhập tên thuốc".
