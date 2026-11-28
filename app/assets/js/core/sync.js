@@ -214,6 +214,9 @@
       const remote = new Set(all.filter(x => !x.x).map(x => x.c + '/' + x.id));
       // 1. Dữ liệu mẫu chỉ có trên máy này: bỏ (máy đầu tiên đã đưa dữ liệu của nó lên; giữ lại sẽ thành 2 bộ dữ liệu mẫu)
       ['sales', 'loans', 'invoices'].forEach(c => { const n = s[c].length; s[c] = s[c].filter(x => !x || !x.demo || remote.has(c + '/' + x.id)); if (s[c].length !== n) changed = true; });
+      //    Mặt hàng mẫu (41 mặt hàng sinh khi mở app lần đầu) cũng vậy khi máy chủ đã có danh mục: mã mẫu (OTC001…) không trùng mã thật
+      //    nên bước 2 không nối được → trước 28/11/2026 bị gửi lên thành 41 mặt hàng thừa ngoài danh mục của khoa.
+      if ([...remote].some(k => k.startsWith('products/'))) { const n = s.products.length; s.products = s.products.filter(p => !p || !p.demo || p.drugId || remote.has('products/' + p.id)); if (s.products.length !== n) changed = true; }
       // 2. Mặt hàng trên máy trùng mặt hàng trên máy chủ (cùng thuốc / cùng mã hàng) → dùng bản trên máy chủ
       const rp = all.filter(x => x.c === 'products' && !x.x).map(x => x.d);
       const byDrug = new Map(rp.filter(d => d.drugId).map(d => [d.drugId, d.id])), byCode = new Map(rp.filter(d => lc(d.code)).map(d => [lc(d.code), d.id]));

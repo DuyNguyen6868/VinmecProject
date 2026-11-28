@@ -27,7 +27,7 @@
 
   function seedProducts() {
     const P = (code, sap, name, ingredient, category, group, units, defaultUnit, stock, lot, expiry, minStock = 20) =>
-      ({ id: VM.uid('p_'), code, sap, name, ingredient, category, group, store: 'Y001', units, defaultUnit, stock, lot, expiry, minStock, active: true, image: '', updatedAt: VM.iso() });
+      ({ id: VM.uid('p_'), code, sap, name, ingredient, category, group, store: 'Y001', units, defaultUnit, stock, lot, expiry, minStock, active: true, image: '', updatedAt: VM.iso(), demo: true });
     const u = (name, factor, price) => ({ name, factor, price });
     const d = n => { const x = new Date(); x.setDate(x.getDate() + n); return VM.ymd(x); };
     return [
@@ -109,7 +109,7 @@
     if (!s.products.some(p => p.code === 'KH001')) {
       const d = new Date(); d.setDate(d.getDate() + 640);
       const body = '20000000' + VM.pad(15, 4);
-      s.products.push({ id: VM.uid('p_'), code: 'KH001', sap: '40001001', gtin: body + VM.gtinCheck(body), name: 'Kem dưỡng ẩm da nhạy cảm', strength: 'Tuýp 50g', ingredient: '', category: 'other', group: 'Chăm sóc da', store: 'Y001', units: [{ name: 'Tuýp', factor: 1, price: 145000 }], defaultUnit: 'Tuýp', stock: 14, lot: 'KD2406N', expiry: VM.ymd(d), minStock: 3, active: true, image: '', updatedAt: VM.iso() });
+      s.products.push({ id: VM.uid('p_'), code: 'KH001', sap: '40001001', gtin: body + VM.gtinCheck(body), name: 'Kem dưỡng ẩm da nhạy cảm', strength: 'Tuýp 50g', ingredient: '', category: 'other', group: 'Chăm sóc da', store: 'Y001', units: [{ name: 'Tuýp', factor: 1, price: 145000 }], defaultUnit: 'Tuýp', stock: 14, lot: 'KD2406N', expiry: VM.ymd(d), minStock: 3, active: true, image: '', updatedAt: VM.iso(), demo: true });
     }
   }
 
@@ -155,7 +155,7 @@
       if (have.has(code)) return;
       const f = units.find(x => x.name === defaultUnit).factor;
       const body = '20000000' + VM.pad(16 + i, 4);
-      s.products.push({ id: VM.uid('p_'), code, sap, gtin: body + VM.gtinCheck(body), name, strength, ingredient, category, group, store: 'Y001', units, defaultUnit, stock: stock * f, lot, expiry: d(days), minStock: min * f, active: true, image: '', updatedAt: VM.iso() });
+      s.products.push({ id: VM.uid('p_'), code, sap, gtin: body + VM.gtinCheck(body), name, strength, ingredient, category, group, store: 'Y001', units, defaultUnit, stock: stock * f, lot, expiry: d(days), minStock: min * f, active: true, image: '', updatedAt: VM.iso(), demo: true });
     });
   }
 

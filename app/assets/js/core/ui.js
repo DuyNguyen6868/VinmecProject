@@ -447,6 +447,18 @@
           q('#xrSum').innerHTML = `<span>${icon('calendar', 's')} <b>${esc(r.label)}</b></span><span><b>${VM.num(cur.length)}</b> ${esc(unit)}${extra ? ' · ' + extra : ''}</span>`;
           q('#xrGoL').textContent = cur.length ? `Xuất Excel ${VM.num(cur.length)} ${unit}` : `Không có ${unit} nào`;
           q('#xrGo').disabled = !cur.length;
+          // Tuần: hiện đủ 7 ngày thứ Hai → Chủ nhật của tuần chứa ngày đã chọn, kèm số bản ghi từng ngày
+          const wk = q('#xrWeek');
+          if (wk && r.mode === 'week') {
+            const per = {};
+            cur.forEach(x => { const d = dayOf(x); per[d] = (per[d] || 0) + 1; });
+            wk.innerHTML = Array.from({ length: 7 }, (_, i) => {
+              const d = addDays(r.from, i), n = per[d] || 0, future = d > today;
+              return `<button type="button" class="xr-wd${d === today ? ' today' : ''}${n ? '' : ' zero'}" data-wd="${d}" title="Chỉ xuất ngày ${VM.fmtDate(d)}${d === today ? ' (hôm nay)' : ''}">
+                <span class="xr-wn">${i < 6 ? 'T' + (i + 2) : 'CN'}</span><span class="xr-wdt">${VM.fmtDate(d).slice(0, 5)}</span><b>${future ? '–' : VM.num(n)}</b></button>`;
+            }).join('');
+            wk.querySelectorAll('[data-wd]').forEach(b => b.onclick = () => { o.mode = 'day'; o.day = b.dataset.wd; drawPick(); });
+          }
         };
         const drawPick = () => {
           const p = q('#xrPick');
@@ -458,7 +470,7 @@
               <input class="input" type="${o.mode === 'month' ? 'month' : 'date'}" id="xrDay" value="${o.mode === 'month' ? o.day.slice(0, 7) : o.day}" aria-label="${o.mode === 'month' ? 'Tháng' : o.mode === 'week' ? 'Một ngày trong tuần' : 'Ngày'}">
               <button type="button" class="btn icon" id="xrNext" aria-label="Sau">${icon('chevr')}</button>
               <button type="button" class="btn sm ghost" id="xrNow">${NOW[o.mode]}</button></div>
-              ${o.mode === 'week' ? '<span class="muted small">Chọn một ngày bất kỳ trong tuần (thứ Hai → Chủ nhật)</span>' : ''}`;
+              ${o.mode === 'week' ? `<div class="xr-week"><div class="xr-wcap muted small">Số ${esc(unit)} từng ngày của tuần đang chọn · bấm một ngày để chỉ xuất ngày đó</div><div class="xr-wdays" id="xrWeek"></div></div>` : ''}`;
           const step = k => { o.day = o.mode === 'month' ? addMonths(o.day, k) : addDays(o.day, o.mode === 'week' ? 7 * k : k); drawPick(); };
           if (q('#xrPrev')) { q('#xrPrev').onclick = () => step(-1); q('#xrNext').onclick = () => step(1); q('#xrNow').onclick = () => { o.day = today; drawPick(); }; }
           const day = q('#xrDay');
