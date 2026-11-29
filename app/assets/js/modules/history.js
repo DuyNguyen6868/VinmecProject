@@ -59,7 +59,7 @@
     $('#hTable').innerHTML = `<table class="t ht"><thead><tr>
       <th class="h-c"><input type="checkbox" id="hAll" aria-label="Chọn tất cả"></th><th class="h-code">Mã đơn</th><th class="h-time">Thời gian</th><th class="h-items">Mặt hàng</th><th class="h-who hide-m">Dược sĩ</th><th class="h-cus xd">Khách / PID</th><th class="h-pay">Thanh toán</th><th class="h-tot num">Tổng tiền</th><th class="h-rec">Đối soát</th></tr></thead><tbody>
       ${rows.map(s => `<tr class="clickable ${s.status === 'cancelled' ? 'done' : ''}" data-id="${s.id}">
-        <td onclick="event.stopPropagation()"><input type="checkbox" data-sel="${s.id}" ${selected.has(s.id) ? 'checked' : ''} ${s.status !== 'paid' ? 'disabled' : ''} aria-label="Chọn ${esc(s.code)}"></td>
+        <td data-stop><input type="checkbox" data-sel="${s.id}" ${selected.has(s.id) ? 'checked' : ''} ${s.status !== 'paid' ? 'disabled' : ''} aria-label="Chọn ${esc(s.code)}"></td>
         <td class="mono strike" title="${esc(s.code)}">${esc(short(s.code))}${s.status === 'cancelled' ? ' ' + VM.ui.pill('bad', 'Hủy') : ''}</td>
         <td class="h-time" title="${esc(VM.fmtDT(s.paidAt))}">${when(s.paidAt)}</td>
         <td class="h-items">${s.items.map(i => `<div title="${esc(i.name)}"><span class="h-nm">${esc(i.name)}</span><span class="h-q">× ${num(i.qty)} ${esc(String(i.unit || '').toLowerCase())}</span></div>`).join('')}</td>
@@ -71,6 +71,7 @@
       </tbody></table>
       ${list.length > limit ? `<div style="padding:14px;text-align:center"><button class="btn" id="hMore">Xem thêm ${Math.min(100, list.length - limit)} đơn</button></div>` : ''}`;
     $$('#hTable tr[data-id]').forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
+    $$('#hTable [data-stop]').forEach(td => td.onclick = e => e.stopPropagation());
     $$('#hTable [data-sel]').forEach(c => c.onchange = () => { c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel); draw(); });
     // Ô "chọn tất cả": tick khi mọi đơn chọn được đang hiện đều đã chọn, gạch ngang khi mới chọn một phần; bấm lại thì bỏ chọn hết
     const all = $('#hAll'), ok = rows.filter(s => s.status === 'paid'), on = ok.filter(s => selected.has(s.id)).length;

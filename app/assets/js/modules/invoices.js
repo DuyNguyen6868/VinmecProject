@@ -258,7 +258,7 @@
         ${list.map(i => {
           const st = IS[i.status] || IS.received, nx = NEXT[i.status];
           return `<tr class="clickable ${i.status === 'entered' || i.status === 'cancelled' ? 'done' : ''}" data-id="${i.id}">
-            <td onclick="event.stopPropagation()"><input type="checkbox" data-sel="${i.id}" ${selected.has(i.id) ? 'checked' : ''} aria-label="Chọn"></td>
+            <td data-stop><input type="checkbox" data-sel="${i.id}" ${selected.has(i.id) ? 'checked' : ''} aria-label="Chọn"></td>
             <td class="i-date i-c-date" title="Ghi sổ ${esc(VM.ago(i.createdAt))}"><b>${VM.fmtDate(i.receivedAt)}</b><div class="t-sub xd">${VM.ago(i.createdAt)}</div></td>
             <td class="i-ncc"><div class="t-title" title="${esc(i.supplier)}">${esc(i.supplier)}</div><div class="i-meta"><span>${VM.fmtDate(i.receivedAt)} · ${esc(BOOK[i.book] || i.book)}</span>${i.total ? `<b class="i-meta-tot">${money(i.total)}</b>` : ''}${VM.ui.pill(st.cls, st.label)}</div><div class="t-sub">${i.invoiceNo ? `HĐ <span class="mono">${esc(i.invoiceNo)}</span>${i.sellerTax ? ` · MST <span class="mono">${esc(i.sellerTax)}</span>` : ''}<span class="xd">${i.invoiceDate ? ' · ngày HĐ ' + VM.fmtDate(i.invoiceDate) : ''}${i.poNo ? ` · PO <span class="mono">${esc(i.poNo)}</span>` : ''}</span>` : '<span style="color:var(--danger)">Chưa có số HĐ</span>'}</div>${i.note ? `<div class="t-sub xd">“${esc(i.note)}”</div>` : ''}</td>
             <td class="i-c-book">${VM.ui.pill(i.book === 'IPD' ? 'info' : 'pri', BOOK[i.book] || i.book)}</td>
@@ -266,9 +266,10 @@
             <td class="num i-c-tot"><b>${i.total ? money(i.total) : '—'}</b>${i.tax ? `<div class="t-sub xd">VAT ${num(i.tax)}</div>` : ''}</td>
             <td class="i-c-nvd xd">${i.nvdReceiver ? `<div>${esc(i.nvdReceiver)}</div><div class="t-sub">${VM.fmtDT(i.nvdAt)}</div>` : '<span class="muted">—</span>'}</td>
             <td class="i-c-st">${VM.ui.pill(st.cls, st.label)}${st.step >= 0 ? `<div class="steps xd" style="margin-top:6px" title="Bước ${st.step}/3">${[1, 2, 3].map(k => `<i class="${st.step >= k ? 'on' : ''}"></i>`).join('')}</div>` : ''}</td>
-            <td class="i-c-act" onclick="event.stopPropagation()"><div class="actions">${nx ? `<button class="btn ${i.status === 'no_invoice' ? '' : 'tonal'} sm i-next" data-next="${i.id}" title="${nx.label}" aria-label="${nx.label}">${icon(nx.ic, 's')}<span class="lbl">${nx.label}</span></button>` : ''}${i.status !== 'cancelled' ? `<button class="btn ghost icon sm" data-qtrow="${i.id}" title="Copy 3 ô cho file quyết toán: ngày hàng về · SL tổng · số HĐ" aria-label="Copy cho file quyết toán">${icon('copy', 's')}</button>` : ''}<button class="btn ghost icon sm xd" data-open="${i.id}" aria-label="Chi tiết">${icon('chevr', 's')}</button></div></td></tr>`;
+            <td class="i-c-act" data-stop><div class="actions">${nx ? `<button class="btn ${i.status === 'no_invoice' ? '' : 'tonal'} sm i-next" data-next="${i.id}" title="${nx.label}" aria-label="${nx.label}">${icon(nx.ic, 's')}<span class="lbl">${nx.label}</span></button>` : ''}${i.status !== 'cancelled' ? `<button class="btn ghost icon sm" data-qtrow="${i.id}" title="Copy 3 ô cho file quyết toán: ngày hàng về · SL tổng · số HĐ" aria-label="Copy cho file quyết toán">${icon('copy', 's')}</button>` : ''}<button class="btn ghost icon sm xd" data-open="${i.id}" aria-label="Chi tiết">${icon('chevr', 's')}</button></div></td></tr>`;
         }).join('')}</tbody></table>`;
       $$('#iTable tr[data-id]').forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
+      $$('#iTable [data-stop]').forEach(td => td.onclick = e => e.stopPropagation());
       $$('#iTable [data-open]').forEach(b => b.onclick = () => openDetail(b.dataset.open));
       $$('#iTable [data-next]').forEach(b => b.onclick = () => advance(b.dataset.next));
       $$('#iTable [data-qtrow]').forEach(b => b.onclick = async () => { const inv = find(b.dataset.qtrow), v = qtVals(inv); const ok = await VM.copyCells([qtCells(inv)]); VM.ui.toast(ok ? `Đã copy: ${v.join('  |  ')}` : 'Trình duyệt chặn sao chép', ok ? 'ok' : 'bad', 3000); });
@@ -925,7 +926,7 @@
     else st = iss.length ? iss.map(x => VM.ui.pill(x.lvl, x.t, 'alert')).join(' ') : VM.ui.pill('ok', it.source === 'xml' ? 'XML – chính xác' : 'Đọc được', 'check');
     const qty = d ? (d.lines.length ? VM.sum(d.lines, l => Number(l.qty) || 0) : '') : '';
     return `<tr class="bt-${it.status}${d && ['ok', 'skip'].includes(it.status) ? ' clickable' : ''}" data-n="${it.n}">
-      <td onclick="event.stopPropagation()"><input type="checkbox" data-pick="${it.n}" ${picked(it) ? 'checked' : ''} ${dis ? 'disabled' : ''} aria-label="Chọn ghi thẳng đơn ${it.n}"></td>
+      <td data-stop><input type="checkbox" data-pick="${it.n}" ${picked(it) ? 'checked' : ''} ${dis ? 'disabled' : ''} aria-label="Chọn ghi thẳng đơn ${it.n}"></td>
       <td class="bt-n">${it.n}</td><td class="bt-c-file">${fileCell}</td>
       <td class="bt-c-ncc">${d ? `<div class="t-title" title="${esc(d.supplier)}">${d.supplier ? esc(d.supplier) : '<span style="color:var(--danger)">Chưa đọc được NCC</span>'}</div><div class="t-sub">${d.invoiceNo ? `HĐ <span class="mono">${esc(d.invoiceNo)}</span>` : '<span style="color:var(--danger)">Chưa có số HĐ</span>'}${d.invoiceDate ? ' · ' + VM.fmtDate(d.invoiceDate) : ''}${d.sellerTax ? ` · MST <span class="mono">${esc(d.sellerTax)}</span>` : ''}</div>${bk && bk.book ? `<div class="t-sub bt-book">${VM.ui.pill(bk.book === 'IPD' ? 'info' : 'pri', BOOK[bk.book])} <span class="muted">${bk.m ? (bk.m.by === 'invoice' ? 'theo số HĐ trong file quyết toán' : 'theo dòng hàng trong file quyết toán') : 'chọn cho cả lô'}</span></div>` : ''}<div class="t-sub bt-meta">${batchTotal(d) ? money(batchTotal(d)) : ''}${d.lines.length ? ` · ${num(d.lines.length)} dòng` : ''}</div>` : '<span class="muted">—</span>'}</td>
       <td class="num bt-c-ln">${d ? num(d.lines.length) : ''}</td><td class="num bt-c-qty">${qty === '' ? '' : num(qty)}</td>
@@ -956,6 +957,7 @@
         ${nPick ? `<button class="btn tonal" data-direct title="Ghi các đơn đang tick vào sổ, không mở từng đơn">${icon('check', 's')} Ghi thẳng ${nPick} đơn</button>` : ''}
         ${toReview ? `<button class="btn primary" data-review>${icon('eye', 's')} Đối chiếu lần lượt (${toReview})</button>` : `<button class="btn primary" data-close>Xong</button>`}`;
     el.querySelectorAll('[data-pick]').forEach(x => x.onchange = () => { b.items[+x.dataset.pick - 1].pick = x.checked; paintBatch(); });
+    el.querySelectorAll('[data-stop]').forEach(td => td.onclick = e => e.stopPropagation());
     el.querySelectorAll('[data-retry]').forEach(x => x.onclick = e => { e.stopPropagation(); const it = b.items[+x.dataset.retry - 1]; it.status = 'wait'; it.err = ''; b.fatal = ''; runBatch(); paintBatch(); });
     el.querySelectorAll('[data-unskip]').forEach(x => x.onclick = e => { e.stopPropagation(); b.items[+x.dataset.unskip - 1].status = 'ok'; paintBatch(); });
     el.querySelectorAll('#btTable tr.clickable').forEach(tr => tr.onclick = () => reviewItem(+tr.dataset.n - 1, false));

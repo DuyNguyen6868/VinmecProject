@@ -6,9 +6,17 @@
 //   - loans.returns / loans.edits / invoices.history: nối thêm, không ghi đè (2 người gạch sổ cùng lúc không mất lần nào);
 //   - seq: lấy số lớn nhất; audit: chỉ thêm, không sửa.
 //   - Mã vay mới trùng mã vay do MÁY KHÁC tạo (2 máy cùng tạo VAY-…-001 trước khi kịp đồng bộ) → máy chủ cấp số tiếp theo.
+// Kiểm tra trên máy chủ (30/11/2026, sau buổi thử tấn công – tools/attack-test.mjs, npm run attack):
+//   - products: thông tin gốc (giá, tên, mã vạch, ĐVT…) luôn lấy từ danh mục chung (bảng drugs) theo drugId; người không có
+//     catalog_edit chỉ đổi được tồn / lô / HSD / tồn tối thiểu, không tạo / xóa được mặt hàng ngoài danh mục;
+//   - xóa đơn bán / sổ vay / hóa đơn: chỉ bản ghi mẫu (demo – "Xóa dữ liệu mẫu"); khôi phục / đặt lại app không gửi lệnh xóa; xóa luôn GIỮ nội dung (khôi phục được);
+//   - sales: chỉ người bán (trong ngày) hoặc người có cancel_any sửa / hủy đơn; người khác chỉ đánh dấu đối soát; đơn mới mang tên người gửi;
+//   - audit mới mang tên người gửi; seq không nhảy quá 1.000 số / lần; mã vay chỉ gồm ký tự an toàn; hạn mức dung lượng mỗi cơ sở;
+//   - GET chỉ trả đơn bán / sổ vay / hóa đơn cho người có quyền đọc loại đó.
 import { json, fail, check } from './_lib.js';
 import { db, now } from './_db.js';
 import { requireUser, can } from './_auth.js';
+import { loadAll } from './drugs.js';
 
 const ARR = ['sales', 'loans', 'invoices', 'settlements', 'loanCatalog', 'products', 'audit'];
 const COLLS = new Set([...ARR, 'settings', 'seq']);
@@ -20,6 +28,72 @@ const UNION = { loans: ['returns', 'edits'], invoices: ['history'] };
 const COLL_PERM = { sales: ['pos'], loans: ['loans'], invoices: ['invoices'], settlements: ['invoices'], loanCatalog: ['loans'] }; // settlements = file quyết toán (mỗi sheet một bản ghi); loanCatalog = danh mục thuốc vay (chia phần)
 const SETTING_PERM = { bank: ['bank'], suppliers: ['invoices', 'settings'], transfer: ['loans', 'settings'] };
 const allowed = (u, c, id) => (COLL_PERM[c] || (c === 'settings' ? SETTING_PERM[id] || ['settings'] : null) || [null]).some(p => !p || can(u, p));
+// Quyền ĐỌC: như quyền ghi, thêm Tổng quan (dashboard đếm doanh thu / mã vay / hóa đơn). Cài đặt, mặt hàng, nhật ký, bộ đếm: ai cũng đọc
+// (Bán hàng cần tài khoản ngân hàng để hiện QR, Sổ vay cần danh sách kho…).
+const READ_PERM = { sales: ['pos', 'dashboard'], loans: ['loans', 'dashboard'], invoices: ['invoices', 'dashboard'], settlements: ['invoices'], loanCatalog: ['loans'] };
+const readable = (u, c) => !READ_PERM[c] || READ_PERM[c].some(p => can(u, p));
+const scopeOf = u => Object.keys(READ_PERM).filter(c => readable(u, c)).join(',');
+
+const MASTER = ['code', 'sap', 'gtin', 'name', 'strength', 'ingredient', 'category', 'group', 'store', 'units', 'defaultUnit', 'active']; // = MASTER trong app/assets/js/core/drugs.js
+const NO_DELETE = new Set(['sales', 'loans', 'invoices']); // "Hủy, không xóa" – chỉ xóa được bản ghi mẫu (Xóa dữ liệu mẫu) (khôi phục / đặt lại app không gửi lệnh xóa nên không cần ngoại lệ)
+const RECON = new Set(['recon', 'reconAt', 'reconBy']);    // đối soát OH/SAP: ai có quyền Bán hàng cũng đánh dấu được cho đơn của người khác
+const SAFE_CODE = /^[A-Za-z0-9_.\/:-]{1,80}$/;             // mã vay / mã dòng vay: không chứa HTML
+const SEQ_STEP = 1000, SEQ_NEW_MAX = 100_000;
+const QUOTA_BYTES = () => +process.env.SYNC_QUOTA_BYTES || 300e6; // Neon gói Free 0,5 GB
+const vnDay = iso => { const t = new Date(iso); return isNaN(t) ? '' : t.toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }); };
+const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+const parse = s => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
+
+/** Dung lượng đang dùng của cơ sở: đếm chính xác ≤ 1 lần / 10 phút (app_meta), giữa các lần đó cộng dồn phần gửi lên (ước lượng dư, không thiếu). */
+async function quotaOk(d, fac, incoming) {
+  const k = 'quota:' + fac;
+  let q = parse(((await d.all(`SELECT v FROM app_meta WHERE k = $1`, [k]))[0] || {}).v);
+  if (!(q.at > Date.now() - 10 * 6e4) || !Number.isFinite(q.bytes)) {
+    q = { bytes: +(((await d.all(`SELECT SUM(LENGTH(data)) AS n FROM sync_rows WHERE facility = $1`, [fac]))[0] || {}).n || 0), at: Date.now() };
+  }
+  if (q.bytes + incoming > QUOTA_BYTES()) return false;
+  q.bytes += incoming;
+  await d.run(`INSERT INTO app_meta (k, v) VALUES ($1, $2) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, [k, JSON.stringify(q)]);
+  return true;
+}
+
+/**
+ * Kiểm tra + chuẩn hóa 1 bản ghi gửi lên theo quyền của người gửi. Sửa x.d tại chỗ (đóng dấu người gửi, lấy thông tin thuốc gốc).
+ * → true (nhận) / false (từ chối: trả về bản trên máy chủ, máy gửi tự lấy lại).
+ */
+function vet(x, user, prev, drugs) {
+  if (!allowed(user, x.c, x.id)) return false;
+  const live = prev && !+prev.deleted ? parse(prev.data) : null, me = String(user.username || '').toUpperCase();
+  const editor = can(user, 'catalog_edit');
+  if (x.x) {
+    if (!live || x.c === 'audit') return true; // không có gì để xóa (nhật ký không bao giờ bị xóa – bỏ qua ở dưới)
+    if (x.c === 'products') return editor || !!live.demo || !!(live.drugId && !drugs.has(live.drugId)); // thuốc đã bị xóa khỏi danh mục chung → máy dược sĩ bỏ theo
+    if (NO_DELETE.has(x.c)) return !!live.demo;
+    return true;
+  }
+  const dd = x.d;
+  if (x.c === 'products') {
+    if (!editor && live && live.drugId) dd.drugId = live.drugId; // dược sĩ không đổi được mặt hàng sang thuốc khác
+    const dr = dd.drugId && drugs.get(dd.drugId);
+    if (dr) { MASTER.forEach(k => { dd[k] = k === 'units' ? dr.units.map(u => ({ ...u })) : dr[k]; }); dd.drugVersion = dr.version; return true; }
+    if (editor) return true;
+    if (dd.drugId || !live) return false; // thuốc không có / đã xóa trong danh mục chung, hoặc mặt hàng mới ngoài danh mục → cần catalog_edit
+    MASTER.forEach(k => { if (k in live) dd[k] = live[k]; else delete dd[k]; }); // mặt hàng cũ chỉ có trên máy chủ: giữ thông tin gốc
+    return true;
+  }
+  if (x.c === 'sales') {
+    if (!live) { dd.sellerId = me; dd.sellerName = user.name; return true; } // đơn mới: người bán = người đang đăng nhập
+    if (can(user, 'cancel_any')) return true;
+    dd.sellerId = live.sellerId; dd.sellerName = live.sellerName;
+    if (live.sellerId === me) return !(dd.status === 'cancelled' && live.status !== 'cancelled' && vnDay(live.paidAt || live.createdAt) !== vnDay(new Date().toISOString()));
+    const keys = new Set([...Object.keys(live), ...Object.keys(dd)]);
+    return [...keys].every(k => RECON.has(k) || same(live[k], dd[k])); // đơn của người khác: chỉ được đánh dấu đối soát
+  }
+  if (x.c === 'loans') return SAFE_CODE.test(String(dd.group || dd.code || '')) && (!dd.code || SAFE_CODE.test(String(dd.code)));
+  if (x.c === 'audit') { dd.userId = me; dd.user = user.name; return true; }
+  if (x.c === 'seq') return prev ? dd.v <= +prev.num + SEQ_STEP : dd.v <= SEQ_NEW_MAX;
+  return true;
+}
 
 const keyOf = x => x && typeof x === 'object' && x.id ? 'i:' + x.id : 'j:' + JSON.stringify(x);
 function union(client, server) {
@@ -68,14 +142,17 @@ export async function GET(req) {
     const rows = await d.all(`SELECT coll, id, data, num, deleted, rev FROM sync_rows WHERE facility = $1
         AND (rev > $2 OR (rev = $2 AND (coll > $3 OR (coll = $3 AND id > $4)))) ORDER BY rev, coll, id LIMIT ${PAGE_ROWS + 1}`, [fac, since, ac, ai]);
     const out = [];
-    let bytes = 0, cur = { r: since, c: ac, i: ai };
+    let bytes = 0, n = 0, cur = { r: since, c: ac, i: ai };
     for (const row of rows.slice(0, PAGE_ROWS)) {
-      bytes += String(row.data || '').length + 80;
-      if (out.length && bytes > PAGE_BYTES) break;
-      out.push(outRow(row));
+      const show = readable(r.user, row.coll); // loại không có quyền đọc: bỏ qua nhưng con trỏ vẫn đi tiếp
+      const size = show ? String(row.data || '').length + 80 : 0;
+      if (out.length && bytes + size > PAGE_BYTES) break;
+      bytes += size; n++;
+      if (show) out.push(outRow(row));
       cur = { r: +row.rev, c: row.coll, i: row.id };
     }
-    return json({ rows: out, cur, more: out.length < rows.length, head });
+    // scope: các loại được đọc – đổi (VD vừa được cấp quyền Sổ hóa đơn) thì máy tải lại từ đầu để nhận phần trước đây bị bỏ qua
+    return json({ rows: out, cur, more: n < rows.length, head, scope: scopeOf(r.user) });
   } catch (e) {
     console.error('sync', e);
     return fail(e.status || 500, e.status ? e.message : 'Không tải được dữ liệu đồng bộ. Thử lại sau ít phút.');
@@ -118,8 +195,18 @@ export async function POST(req) {
   try {
     const d = await db(), user = r.user, fac = user.facility, t = now(), by = String(user.username || '').slice(0, 64);
     const old = await load(d, fac, rows.map(x => [x.c, x.id]));
+    // Thuốc trong danh mục chung mà các mặt hàng gửi lên (hoặc bản trên máy chủ) nối tới
+    const ids = [...new Set(rows.filter(x => x.c === 'products').flatMap(x => [x.d && x.d.drugId, parse((old.get('products/' + x.id) || {}).data).drugId])
+      .filter(v => typeof v === 'string' && /^d_[A-Za-z0-9_-]{1,40}$/.test(v)))];
+    const drugs = new Map();
+    for (let k = 0; k < ids.length; k += 200) {
+      const part = ids.slice(k, k + 200);
+      (await loadAll(d, `WHERE id IN (${part.map((_, i) => '$' + (i + 1)).join(', ')})`, part)).forEach(x => drugs.set(x.id, x));
+    }
     const ok = [], rejected = [];
-    rows.forEach(x => (allowed(user, x.c, x.id) ? ok : rejected).push(x));
+    rows.forEach(x => (vet(x, user, old.get(x.c + '/' + x.id), drugs) ? ok : rejected).push(x));
+    const incoming = ok.reduce((a, x) => a + (x.x ? 0 : JSON.stringify(x.d).length), 0);
+    if (incoming && !(await quotaOk(d, fac, incoming))) return fail(507, 'Dữ liệu của cơ sở đã chạm hạn mức lưu trữ trên máy chủ. Báo Quản trị kiểm tra (có thể có người gửi dữ liệu rác).');
 
     // Mã vay mới trùng với mã vay của máy khác → cấp số tiếp theo trong ngày (mọi dòng thuốc cùng mã vay đổi theo)
     const renamed = {};
@@ -162,8 +249,8 @@ export async function POST(req) {
     ];
     for (const x of ok) {
       const k = x.c + '/' + x.id, prev = old.get(k), live = prev && !+prev.deleted;
-      if (x.x) { // xóa (VD xóa dữ liệu mẫu): giữ dòng, đánh dấu đã xóa để máy khác biết
-        if (live && x.c !== 'audit') ops.push([`UPDATE sync_rows SET deleted = 1, data = '{}', rev = ${REV}, updated_at = $4, updated_by = $5 WHERE facility = $1 AND coll = $2 AND id = $3`, [fac, x.c, x.id, t, by]]);
+      if (x.x) { // xóa (VD xóa dữ liệu mẫu): giữ dòng VÀ nội dung (khôi phục được), đánh dấu đã xóa để máy khác biết
+        if (live && x.c !== 'audit') ops.push([`UPDATE sync_rows SET deleted = 1, rev = ${REV}, updated_at = $4, updated_by = $5 WHERE facility = $1 AND coll = $2 AND id = $3`, [fac, x.c, x.id, t, by]]);
         continue;
       }
       // Mặt hàng đã bị xóa trên máy chủ (Xóa mặt hàng / dọn hàng mẫu) không được máy cũ gửi ngược lên làm sống lại –

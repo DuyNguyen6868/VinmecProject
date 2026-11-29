@@ -53,7 +53,7 @@ export function clean(x) {
   };
 }
 
-async function loadAll(d, where = '', params = []) {
+export async function loadAll(d, where = '', params = []) {
   const rows = await d.all(`SELECT * FROM drugs ${where} ORDER BY name`, params);
   if (!rows.length) return [];
   const units = await d.all(`SELECT drug_id, name, factor, price FROM drug_units ${where ? 'WHERE drug_id IN (SELECT id FROM drugs ' + where + ')' : ''}`, params);

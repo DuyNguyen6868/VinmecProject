@@ -182,7 +182,10 @@
     while (more && pages++ < 200) {
       const r = await VM.auth.api(q(base.cur));
       if (r.status !== 200 || !r.data) throw bad(r);
-      if (r.data.reset) { // máy chủ đã làm lại từ đầu → nối lại
+      // Quyền đọc đổi (VD vừa được cấp quyền Sổ hóa đơn): phần trước đây máy chủ bỏ qua nằm sau con trỏ → tải lại từ đầu (gộp, không mất gì)
+      const scopeChanged = typeof r.data.scope === 'string' && typeof base.scope === 'string' && r.data.scope !== base.scope;
+      if (typeof r.data.scope === 'string' && base.scope === undefined) base.scope = r.data.scope;
+      if (r.data.reset || scopeChanged) { // máy chủ đã làm lại từ đầu → nối lại
         const b = fresh(base.fac, base.epoch);
         Object.keys(b).forEach(k => { base[k] = b[k]; });
         writeBase(base);
@@ -205,6 +208,7 @@
       if (r.status !== 200 || !r.data) throw bad(r);
       all.push(...(r.data.rows || []));
       cur = r.data.cur || cur;
+      if (typeof r.data.scope === 'string') base.scope = r.data.scope;
       more = !!r.data.more;
     }
     reload();

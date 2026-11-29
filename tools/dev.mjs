@@ -14,11 +14,19 @@ const args = process.argv.slice(2);
 let port = +(args[args.indexOf('--port') + 1] || 0) || 8095;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 
+// Content-Security-Policy giống vercel.json, chỉ khác connect-src: bản chạy trên máy còn gọi máy chủ OCR / giọng nói trong mạng nội bộ
+// (chế độ lan / local, core/ai.js guard()) và frame-ancestors 'self' để trang test nhúng app vào iframe 390px.
+const CSP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https://img.vietqr.io", "connect-src 'self' http: https:", "media-src 'self' blob:", "object-src 'none'", "base-uri 'self'",
+  "frame-ancestors 'self'", "form-action 'self'"].join('; ');
+
 const api = {};
 for (const f of fs.readdirSync(path.join(ROOT, 'api'))) if (/^[^_].*\.js$/.test(f)) api[f.slice(0, -3)] = await import(pathToFileURL(path.join(ROOT, 'api', f)).href);
 
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
+  // Chỉ nhận đúng địa chỉ của máy này: trang web lạ dùng DNS rebinding (tên miền lạ trỏ về 127.0.0.1) không gọi được api/ đang dùng khóa AI trong .env
+  if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(String(req.headers.host || '').toLowerCase())) { res.writeHead(421, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Sai địa chỉ máy chủ'); return; }
   try {
     if (u.pathname.startsWith('/api/')) {
       const m = api[u.pathname.slice(5).replace(/\/$/, '')], h = m && m[req.method];
@@ -34,11 +42,11 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(out.status, Object.fromEntries(out.headers)); res.end(buf); return;
     }
     let file = path.join(APP, decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname));
-    if (!file.startsWith(APP) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('Not found'); return; }
+    if (!file.startsWith(APP + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('Not found'); return; }
     let data = fs.readFileSync(file);
-    // Báo cho app biết có máy chủ AI cùng địa chỉ → mặc định dùng "AI của app" như bản Vercel
-    if (file.endsWith('index.html')) data = Buffer.from(data.toString('utf8').replace('<head>', '<head><script>window.VM_APP_API = true;</script>'));
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' });
+    // Báo cho app biết có máy chủ AI cùng địa chỉ → mặc định dùng "AI của app" như bản Vercel (thẻ meta, không chèn <script> – CSP chặn script nội tuyến)
+    if (file.endsWith('index.html')) data = Buffer.from(data.toString('utf8').replace('<head>', '<head><meta name="vm-app-api" content="1">'));
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'same-origin' });
     res.end(data);
   } catch (e) { console.error(e); res.writeHead(500); res.end(String(e.message || e)); }
 });

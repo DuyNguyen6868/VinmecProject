@@ -9,11 +9,25 @@
 // Không ai tự khóa / tự hạ vai trò của chính mình (tránh cơ sở mất người quản trị).
 import { json, fail, check } from './_lib.js';
 import { db, now, newId } from './_db.js';
-import { requireUser, hashPassword, tempPassword, normUser } from './_auth.js';
+import { requireUser, hashPassword, tempPassword, normUser, clearLoginLocks } from './_auth.js';
 import { FEATURES, FEATURE_IDS, ROLES, ROLE_IDS, permTable } from './_perms.js';
 
 const str = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 const STORE_RE = /^[A-Z0-9]{2,10}$/;
+
+// Mỗi thao tác quản trị ghi 1 dòng Nhật ký (bảng sync_rows, coll 'audit') → hiện trong Khác → Sao lưu → Nhật ký ở mọi máy của cơ sở.
+// Trước 30/11/2026 chỉ có console.log (log Vercel tự mất): Trưởng khoa đặt lại MK của Dược sĩ rồi đăng nhập thay mà không để lại dấu vết.
+async function audit(d, me, action, ref, detail) {
+  const t = now(), id = newId('srv_');
+  const entry = { id, at: t, userId: String(me.username).toUpperCase(), user: me.name || me.username, action, entity: 'Tài khoản', ref, detail };
+  await d.tx([
+    [`INSERT INTO sync_head (facility, rev) VALUES ($1, 0) ON CONFLICT (facility) DO NOTHING`, [me.facility]],
+    [`UPDATE sync_head SET rev = rev + 1 WHERE facility = $1`, [me.facility]],
+    [`INSERT INTO sync_rows (facility, coll, id, data, num, deleted, rev, dev, grp, updated_at, updated_by)
+      VALUES ($1, 'audit', $2, $3, 0, 0, (SELECT rev FROM sync_head WHERE facility = $1), 'server', '', $4, $5)`, [me.facility, id, JSON.stringify(entry), t, me.username]],
+  ]);
+}
+const who = u => `${u.username} (${u.name})`;
 
 const row = u => ({
   id: u.id, username: u.username, name: u.name, role: u.role, title: u.title, store: u.store, active: !!+u.active,
@@ -73,7 +87,7 @@ export async function POST(req) {
         await d.run(`INSERT INTO users (id, facility, username, name, role, title, store, pass_hash, must_change, active, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, 1, $9, $9)`,
           [id, me.facility, username, name, role, str(body.title, 60) || ROLES[role].title, store, await hashPassword(pw), t]);
         const u = (await d.all(`SELECT * FROM users WHERE id = $1`, [id]))[0];
-        console.log(`admin ${me.facility}/${me.username}: tạo ${username} (${role})`);
+        await audit(d, me, 'Tạo tài khoản', username, `${who(u)} · vai trò ${ROLES[role].label}`);
         return json({ user: row(u), password: pw });
       }
       case 'reset': {
@@ -81,7 +95,8 @@ export async function POST(req) {
         if (u.id === me.id) return fail(400, 'Đổi mật khẩu của chính mình ở Kết thúc ca → Đổi mật khẩu.');
         await d.run(`UPDATE users SET pass_hash = $1, must_change = 1, failed = 0, locked_until = NULL, updated_at = $2 WHERE id = $3`, [await hashPassword(pw), t, u.id]);
         await d.run(`DELETE FROM sessions WHERE user_id = $1`, [u.id]);
-        console.log(`admin ${me.facility}/${me.username}: đặt lại mật khẩu ${u.username}`);
+        await clearLoginLocks(me.facility, u.username);
+        await audit(d, me, 'Đặt lại mật khẩu', u.username, `${me.username} đặt lại mật khẩu của ${who(u)} – mọi máy của người đó bị đăng xuất`);
         return json({ password: pw });
       }
       case 'active': {
@@ -89,6 +104,8 @@ export async function POST(req) {
         if (u.id === me.id && !on) return fail(400, 'Không tự khóa tài khoản của chính mình.');
         await d.run(`UPDATE users SET active = $1, failed = 0, locked_until = NULL, updated_at = $2 WHERE id = $3`, [on ? 1 : 0, t, u.id]);
         if (!on) await d.run(`DELETE FROM sessions WHERE user_id = $1`, [u.id]);
+        else await clearLoginLocks(me.facility, u.username);
+        await audit(d, me, on ? 'Mở khóa tài khoản' : 'Khóa tài khoản', u.username, who(u));
         return json({ user: row({ ...u, active: on ? 1 : 0, failed: 0, locked_until: null }) });
       }
       case 'edit': {
@@ -101,6 +118,8 @@ export async function POST(req) {
         if (!STORE_RE.test(store)) return fail(400, 'Mã kho không hợp lệ (VD Y001).');
         await d.run(`UPDATE users SET name = $1, role = $2, title = $3, store = $4, updated_at = $5 WHERE id = $6`, [name, role, title, store, t, u.id]);
         if (role !== u.role) await d.run(`DELETE FROM sessions WHERE user_id = $1`, [u.id]); // quyền mới áp dụng từ lần đăng nhập sau
+        const diff = [name !== u.name && `tên → ${name}`, role !== u.role && `vai trò ${u.role} → ${role}`, title !== u.title && `chức danh → ${title}`, store !== u.store && `kho → ${store}`].filter(Boolean);
+        if (diff.length) await audit(d, me, 'Sửa tài khoản', u.username, `${who(u)}: ${diff.join(', ')}`);
         return json({ user: row({ ...u, name, role, title, store }) });
       }
       case 'perms': {
@@ -111,7 +130,8 @@ export async function POST(req) {
           out[role] = FEATURE_IDS.filter(f => p[role].includes(f));
         }
         await d.run(`UPDATE facilities SET perms = $1 WHERE code = $2`, [JSON.stringify(out), me.facility]);
-        console.log(`admin ${me.facility}/${me.username}: sửa phân quyền ${JSON.stringify(out)}`);
+        const label = id => (FEATURES.find(f => f[0] === id) || [id, id])[1];
+        await audit(d, me, 'Sửa phân quyền', me.facility, `Trưởng khoa: ${out.head.map(label).join(', ') || '(không)'} · Dược sĩ: ${out.pharmacist.map(label).join(', ') || '(không)'}`);
         return json({ perms: out });
       }
       default: return fail(400, 'Thao tác không hợp lệ.');

@@ -177,18 +177,19 @@
         const st = ST[v.status], act = v.lines.filter(l => !l.cancelled), doneN = act.filter(l => status(l) === 'settled').length;
         const show = v.lines.slice(0, 3), more = v.lines.length - show.length;
         return `<tr class="clickable ${v.status === 'settled' || v.status === 'cancelled' ? 'done' : ''} ${justCreated === v.code ? 'flash' : ''}" data-code="${esc(v.code)}">
-          <td onclick="event.stopPropagation()"><input type="checkbox" data-sel="${esc(v.code)}" ${selected.has(v.code) ? 'checked' : ''} ${vOpen(v) ? '' : 'disabled'} aria-label="Chọn ${esc(v.code)}"></td>
+          <td data-stop><input type="checkbox" data-sel="${esc(v.code)}" ${selected.has(v.code) ? 'checked' : ''} ${vOpen(v) ? '' : 'disabled'} aria-label="Chọn ${esc(v.code)}"></td>
           <td style="white-space:nowrap"><span class="mono strong">${esc(v.code)}</span><div class="t-sub xd">${VM.fmtDT(v.createdAt)}</div><div class="flow" style="margin-top:5px"><span class="store">${esc(v.from)}</span>${icon('arrowr', 's')}<span class="store">${esc(v.to)}</span></div></td>
           <td><div class="v-cnt xd"><b>${v.lines.length}</b> thuốc</div>
             <ul class="v-items">${show.map(l => `<li class="${['settled', 'cancelled'].includes(status(l)) ? 'off' : ''}"><span class="nm">${esc(l.name)}</span><span class="q">${num(l.qty)} ${esc(unitL(l.unit))}</span></li>`).join('')}</ul>
             ${more > 0 ? `<div class="t-sub">+ ${more} thuốc khác</div>` : ''}
             <div class="t-sub show-m">${icon('user', 's')} ${esc(v.borrower)} ← ${esc(v.lender)}</div></td>
           <td class="hide-m"><div class="t-title">${esc(v.borrower)}</div><div class="t-sub">← ${esc(v.lender)}</div></td>
-          <td class="v-c-st" onclick="event.stopPropagation()">${stSlots(v, st)}
+          <td class="v-c-st" data-stop>${stSlots(v, st)}
             ${v.status === 'partial' ? `<div class="xd"><div class="t-sub" style="margin-top:4px">Đã gạch ${doneN}/${act.length} thuốc</div><div class="progress"><i style="width:${act.length ? doneN / act.length * 100 : 0}%"></i></div></div>` : ''}</td>
-          <td class="v-c-act" onclick="event.stopPropagation()">${actSlots(v)}</td></tr>`;
+          <td class="v-c-act" data-stop>${actSlots(v)}</td></tr>`;
       }).join('')}</tbody></table>`;
     $$('#lTable tr[data-code]').forEach(tr => tr.onclick = () => VM.ui.go('loans/' + tr.dataset.code));
+    $$('#lTable [data-stop]').forEach(td => td.onclick = e => e.stopPropagation());
     $$('#lTable [data-settle]').forEach(b => b.onclick = () => openSettle(vLines(b.dataset.settle).filter(isOpen).map(l => l.id)));
     $$('#lTable [data-confirm]').forEach(b => b.onclick = () => confirmVoucher(b.dataset.confirm));
     $$('#lTable [data-sel]').forEach(c => c.onchange = () => { c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel); draw(); });

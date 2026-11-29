@@ -9,7 +9,7 @@ import { json, fail, check } from './_lib.js';
 import { db, now } from './_db.js';
 import {
   hashPassword, verifyPassword, burnTime, passwordProblem, normCode, normUser, createSession, destroySession, dropOtherSessions,
-  requireUser, publicUser, clearCookie, ipBlocked, ipFailed, MAX_FAILED, LOCK_MINUTES,
+  requireUser, publicUser, clearCookie, ipBlocked, ipFailed, MAX_FAILED, LOCK_MINUTES, loginKeys, loginLocked, loginFailed, loginOk,
 } from './_auth.js';
 
 const withCookie = (res, cookie) => { res.headers.append('Set-Cookie', cookie); return res; };
@@ -58,20 +58,22 @@ async function login(req, { facility: fc, username, password }) {
   const f = (await d.all(`SELECT code, name, enabled, perms FROM facilities WHERE code = $1`, [code]))[0];
   if (!f) return fail(404, 'Mã cơ sở không đúng.');
   if (!+f.enabled) return fail(403, `${f.name} chưa được triển khai trên hệ thống.`);
-  const u = (await d.all(`SELECT * FROM users WHERE facility = $1 AND username = $2`, [code, uname]))[0];
-  if (!u || !+u.active) { await burnTime(pw); await ipFailed(req); return fail(401, GENERIC); }
-  if (u.locked_until && u.locked_until > now()) {
+  // Khóa theo (tài khoản, máy) – tên không tồn tại cũng đi đúng các bước này, cùng câu trả lời → không dò được tên đăng nhập (xem _auth.js)
+  const k = loginKeys(code, uname, req);
+  const lockMin = await loginLocked(k);
+  if (lockMin) {
     await burnTime(pw);
-    const min = Math.max(1, Math.ceil((new Date(u.locked_until) - Date.now()) / 6e4));
-    return fail(423, `Tài khoản tạm khóa do nhập sai nhiều lần. Thử lại sau ${min} phút hoặc nhờ Trưởng khoa đặt lại mật khẩu.`);
+    return fail(423, `Tài khoản tạm khóa đăng nhập từ máy này do nhập sai nhiều lần. Thử lại sau ${lockMin} phút hoặc nhờ Trưởng khoa đặt lại mật khẩu.`);
   }
-  if (!(await verifyPassword(pw, u.pass_hash))) {
-    const n = (+u.failed || 0) + 1, lock = n >= MAX_FAILED ? new Date(Date.now() + LOCK_MINUTES * 6e4).toISOString() : null;
-    await d.run(`UPDATE users SET failed = $1, locked_until = $2, updated_at = $3 WHERE id = $4`, [lock ? 0 : n, lock, now(), u.id]);
-    await ipFailed(req);
-    if (lock) return fail(423, `Nhập sai ${MAX_FAILED} lần – tài khoản tạm khóa ${LOCK_MINUTES} phút.`);
-    return fail(401, GENERIC + (MAX_FAILED - n <= 2 ? ` Còn ${MAX_FAILED - n} lần thử trước khi tài khoản bị khóa.` : ''));
+  const u = (await d.all(`SELECT * FROM users WHERE facility = $1 AND username = $2`, [code, uname]))[0];
+  const usable = u && +u.active;
+  if (!usable) await burnTime(pw);
+  if (!usable || !(await verifyPassword(pw, u.pass_hash))) {
+    const n = await loginFailed(req, k, usable ? u.id : '');
+    if (n >= MAX_FAILED) return fail(423, `Nhập sai ${MAX_FAILED} lần – tạm khóa đăng nhập tài khoản này từ máy này ${LOCK_MINUTES} phút.`);
+    return fail(401, GENERIC + (MAX_FAILED - n <= 2 ? ` Còn ${MAX_FAILED - n} lần thử trước khi bị tạm khóa.` : ''));
   }
+  await loginOk(k);
   await d.run(`UPDATE users SET failed = 0, locked_until = NULL, last_login_at = $1 WHERE id = $2`, [now(), u.id]);
   const s = await createSession(req, u);
   return withCookie(json({ user: publicUser({ ...u, facility_name: f.name, facility_perms: f.perms }), expiresAt: s.expiresAt }), s.cookie);

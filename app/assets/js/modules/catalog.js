@@ -178,7 +178,7 @@
     [...sel].forEach(id => { if (!VM.store.product(id)) sel.delete(id); });
     drawBulk();
     const l = list(), canSel = head();
-    if (!l.length) { $('#cTable').innerHTML = VM.ui.empty('package', 'Không có mặt hàng', f.cat ? `Nhóm “${esc(CAT[f.cat].label)}” chưa có mặt hàng phù hợp.` : head() ? 'Thêm mặt hàng mới hoặc nhập từ file Excel.' : 'Danh mục thuốc do Trưởng khoa thêm.', head() ? `<button class="btn primary" onclick="VM.catalog.openEditor()">${icon('plus', 's')} Thêm mặt hàng</button>` : ''); return; }
+    if (!l.length) { $('#cTable').innerHTML = VM.ui.empty('package', 'Không có mặt hàng', f.cat ? `Nhóm “${esc(CAT[f.cat].label)}” chưa có mặt hàng phù hợp.` : head() ? 'Thêm mặt hàng mới hoặc nhập từ file Excel.' : 'Danh mục thuốc do Trưởng khoa thêm.', head() ? `<button class="btn primary" id="cEmptyAdd">${icon('plus', 's')} Thêm mặt hàng</button>` : ''); if ($('#cEmptyAdd')) $('#cEmptyAdd').onclick = () => openEditor(); return; }
     const warnDays = S().settings.expiryWarnDays;
     $('#cTable').innerHTML = `<table class="t ct${canSel ? ' sel' : ''}"><thead><tr>
         ${canSel ? '<th class="ct-sel"><input type="checkbox" id="cAll" aria-label="Chọn tất cả"></th>' : ''}<th class="ct-code">Mã hàng</th><th class="ct-name">Tên hàng</th><th class="ct-cat">Nhóm</th><th class="ct-str xd">Hàm lượng</th><th class="ct-kho xd">Kho</th>

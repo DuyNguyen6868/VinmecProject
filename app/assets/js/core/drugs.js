@@ -24,7 +24,8 @@
     p = p || list.find(x => x.drugId === d.id) || list.find(x => !x.drugId && String(x.code).toLowerCase() === d.code.toLowerCase());
     let how = 'updated';
     if (!p) { p = { id: 'pd_' + d.id, stock: 0, lot: '', expiry: '', minStock: 10, image: '' }; list.push(p); how = 'added'; }
-    else if (p.drugId === d.id && p.drugVersion === d.version) return '';
+    // Cùng phiên bản VÀ cùng thông tin gốc mới bỏ qua: thông tin gốc trên máy bị sửa (DevTools, bản đồng bộ cũ) → lấy lại theo danh mục chung
+    else if (p.drugId === d.id && p.drugVersion === d.version && JSON.stringify(payload(p)) === JSON.stringify(payload(d))) return '';
     MASTER.forEach(k => { p[k] = k === 'units' ? d.units.map(u => Object.assign({}, u)) : d[k]; });
     Object.assign(p, { drugId: d.id, drugVersion: d.version, updatedAt: d.updatedAt, updatedBy: d.updatedBy });
     return how;

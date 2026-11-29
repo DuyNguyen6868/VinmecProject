@@ -136,14 +136,74 @@ export async function requireUser(req, opt = {}) {
   return { user: u };
 }
 
-// ---------- chống dò mật khẩu theo IP ----------
-export async function ipBlocked(req) {
-  const rows = await (await db()).all(`SELECT n, reset_at FROM throttle WHERE k = $1`, ['ip:' + clientIp(req)]);
-  return rows[0] && rows[0].reset_at > now() && +rows[0].n >= IP_MAX_FAILED;
-}
-export async function ipFailed(req) {
-  const t = now(), reset = new Date(Date.now() + IP_WINDOW_MIN * 6e4).toISOString();
-  await (await db()).run(`INSERT INTO throttle (k, n, reset_at) VALUES ($1, 1, $2) ON CONFLICT (k) DO UPDATE SET
+// ---------- bộ đếm theo cửa sổ thời gian (bảng throttle) ----------
+/** Cộng 1 vào bộ đếm k (cửa sổ windowMin phút tính từ lần đầu). → { n, resetAt } sau khi cộng */
+export async function bump(k, windowMin) {
+  const d = await db(), t = now(), reset = new Date(Date.now() + windowMin * 6e4).toISOString();
+  await d.run(`INSERT INTO throttle (k, n, reset_at) VALUES ($1, 1, $2) ON CONFLICT (k) DO UPDATE SET
       n = CASE WHEN throttle.reset_at < $3 THEN 1 ELSE throttle.n + 1 END,
-      reset_at = CASE WHEN throttle.reset_at < $3 THEN $2 ELSE throttle.reset_at END`, ['ip:' + clientIp(req), reset, t]);
+      reset_at = CASE WHEN throttle.reset_at < $3 THEN $2 ELSE throttle.reset_at END`, [k, reset, t]);
+  const r = (await d.all(`SELECT n, reset_at FROM throttle WHERE k = $1`, [k]))[0] || {};
+  return { n: +r.n || 0, resetAt: r.reset_at || reset };
+}
+/** Giá trị bộ đếm còn hiệu lực (0 nếu đã hết cửa sổ) */
+async function counter(k) {
+  const r = (await (await db()).all(`SELECT n, reset_at FROM throttle WHERE k = $1`, [k]))[0];
+  return r && r.reset_at > now() ? { n: +r.n, resetAt: r.reset_at } : { n: 0, resetAt: '' };
+}
+const minutesLeft = iso => Math.max(1, Math.ceil((new Date(iso) - Date.now()) / 6e4));
+
+// ---------- chống dò mật khẩu theo IP ----------
+export async function ipBlocked(req) { return (await counter('ip:' + clientIp(req))).n >= IP_MAX_FAILED; }
+export async function ipFailed(req) { await bump('ip:' + clientIp(req), IP_WINDOW_MIN); }
+
+// ---------- khóa đăng nhập theo (tài khoản, máy) – 30/11/2026, kịch bản A4 của tools/attack-test.mjs ----------
+// Trước: sai 5 lần → khóa CẢ tài khoản 15 phút → người ngoài biết mã cơ sở + tên đăng nhập (TK01, DS01… dễ đoán) khóa được cả khoa;
+// tài khoản có thật trả 423, tên không có luôn trả 401 → dò được tên nào tồn tại.
+// Giờ: sai 5 lần chỉ khóa tài khoản đó TỪ IP ĐÓ (dược sĩ ở quầy vẫn vào được). Chống dò từ nhiều IP: 50 lần sai / giờ cho một tài khoản
+// → khóa với mọi máy CHƯA TỪNG đăng nhập đúng tài khoản đó (máy quầy quen vẫn vào). Tên không tồn tại cũng đếm y hệt → không dò được tên.
+export const ACCT_MAX_FAILED = 50;
+const ACCT_WINDOW_MIN = 60, TRUST_DAYS = 30;
+export function loginKeys(code, uname, req) {
+  const a = `${code}/${uname}`, ip = clientIp(req);
+  return { pair: `lf:${a}:${ip}`, acct: `lg:${a}`, trust: `ok:${a}:${ip}` };
+}
+/** Đang bị khóa đăng nhập từ máy này? → số phút còn lại, 0 = không khóa */
+export async function loginLocked(k) {
+  const p = await counter(k.pair);
+  if (p.n >= MAX_FAILED) return minutesLeft(p.resetAt);
+  const a = await counter(k.acct);
+  if (a.n >= ACCT_MAX_FAILED && !(await counter(k.trust)).n) return minutesLeft(a.resetAt);
+  return 0;
+}
+/** Ghi 1 lần sai. → số lần sai liên tiếp của (tài khoản, máy này) */
+export async function loginFailed(req, k, userId) {
+  const p = await bump(k.pair, LOCK_MINUTES), a = await bump(k.acct, ACCT_WINDOW_MIN);
+  await ipFailed(req);
+  // Quản trị thấy "đang khóa" trong danh sách tài khoản khi bị dò từ nhiều máy
+  if (userId && a.n === ACCT_MAX_FAILED) await (await db()).run(`UPDATE users SET locked_until = $1 WHERE id = $2`, [a.resetAt, userId]);
+  return p.n;
+}
+/** Đăng nhập đúng: xóa khóa của máy này, nhớ máy này là máy quen của tài khoản (30 ngày), dọn bộ đếm đã hết hạn */
+export async function loginOk(k) {
+  const d = await db();
+  await d.run(`DELETE FROM throttle WHERE k = $1 OR reset_at < $2`, [k.pair, now()]);
+  await d.run(`INSERT INTO throttle (k, n, reset_at) VALUES ($1, 1, $2) ON CONFLICT (k) DO UPDATE SET n = 1, reset_at = excluded.reset_at`,
+    [k.trust, new Date(Date.now() + TRUST_DAYS * 864e5).toISOString()]);
+}
+/** Quản trị đặt lại mật khẩu / mở khóa → bỏ mọi khóa đăng nhập của tài khoản */
+export async function clearLoginLocks(code, uname) {
+  const a = `${code}/${uname}`;
+  await (await db()).run(`DELETE FROM throttle WHERE k = $1 OR k LIKE $2`, [`lg:${a}`, `lf:${a}:%`]);
+}
+
+// ---------- giới hạn lượt gọi AI theo người dùng (30/11/2026, kịch bản B3) ----------
+// Khóa AI tính tiền theo lần gọi: 1 tài khoản (hoặc người lấy được phiên) gọi vòng lặp api/ocr sẽ đốt tiền không giới hạn.
+// Mặc định 300 lần đọc hóa đơn / giờ (quét hàng loạt tối đa 40 file / lần) và 600 lần nói / giờ cho mỗi tài khoản; đổi bằng biến môi trường.
+const AI_LIMIT = { ocr: () => +process.env.AI_OCR_PER_HOUR || 300, stt: () => +process.env.AI_STT_PER_HOUR || 600 };
+/** Còn lượt gọi AI không (đã tính lượt này)? → null nếu được, Response 429 nếu hết */
+export async function aiQuota(user, kind) {
+  const r = await bump(`ai:${kind}:${user.id}`, 60);
+  if (r.n <= AI_LIMIT[kind]()) return null;
+  return fail(429, `Đã dùng hết ${AI_LIMIT[kind]()} lượt ${kind === 'ocr' ? 'đọc hóa đơn' : 'nhận giọng nói'} bằng AI trong 1 giờ. Thử lại sau ${minutesLeft(r.resetAt)} phút.`);
 }

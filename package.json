@@ -15,6 +15,7 @@
     "env:push": "node tools/env-push.mjs",
     "users": "node tools/users.mjs",
     "ai": "node tools/ai-local.mjs",
+    "attack": "node tools/attack-test.mjs",
     "deploy": "npx --yes vercel deploy --prod"
   },
   "dependencies": {
