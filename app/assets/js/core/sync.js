@@ -317,7 +317,7 @@
   }
 
   // ---------- vòng đồng bộ ----------
-  const canRun = () => { const u = VM.store.currentUser(); return !!(u && u.facility && location.protocol !== 'file:'); };
+  const canRun = () => { const u = VM.store.currentUser(); return !!(u && u.facility && location.protocol !== 'file:' && !VM.auth.isLocked()); }; // màn khóa: phiên đã xóa, chờ mở khóa
   async function cycleOnce() {
     const u = VM.store.currentUser(), fac = u.facility, dev = device();
     let base = readBase();

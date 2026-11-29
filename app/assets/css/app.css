@@ -457,6 +457,12 @@ table.t{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
 .lg-caps[hidden]{display:none}
 .lg-wait{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:15px;padding:40px 0;justify-content:center}
 .cp-grid{display:grid;gap:12px}
+/* Màn khóa khi không thao tác (app.js lockScreen): che kín dữ liệu phía sau, phía sau vẫn giữ nguyên để mở khóa là làm tiếp */
+.lock-ov{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto;background:rgba(6,40,38,.86);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);animation:fade .2s}
+.lock-card{background:var(--surface);border-radius:var(--radius-xl);box-shadow:var(--shadow-l);padding:28px 28px 24px;width:min(420px,100%);animation:pop .2s}
+.lock-ic{width:48px;height:48px;border-radius:14px;background:var(--primary-50);color:var(--primary);display:grid;place-items:center;margin-bottom:12px}
+.lock-me{margin:16px 0 0}
+@media (max-width:767px){.lock-ov{padding:12px;align-items:flex-start}.lock-card{padding:22px 18px 18px;margin-top:6vh}}
 .staff-pick{display:grid;gap:8px;margin:18px 0}
 .staff-pick button{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);text-align:left;min-height:56px}
 .staff-pick button:hover{border-color:var(--primary-100);background:var(--primary-50)}

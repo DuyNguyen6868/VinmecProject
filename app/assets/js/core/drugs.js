@@ -50,7 +50,7 @@
 
   /** Tải danh mục chung về máy. → { ok, added, updated, error } */
   function sync() {
-    if (!VM.store.currentUser()) return Promise.resolve({ ok: false });
+    if (!VM.store.currentUser() || VM.auth.isLocked()) return Promise.resolve({ ok: false });
     if (inflight) return inflight;
     inflight = (async () => {
       const r = await VM.auth.api(URL_);

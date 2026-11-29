@@ -36,3 +36,6 @@ data/
 # Bộ mẫu đánh giá AI (ảnh hóa đơn thật, ghi âm thật) và kết quả – có thể chứa dữ liệu kinh doanh
 eval/samples/
 eval/results/
+
+# Ghi âm demo / giọng nói (có thể có giọng nhân viên thật, file lớn) – không commit (cũng đã chặn trong .vercelignore)
+Voice/

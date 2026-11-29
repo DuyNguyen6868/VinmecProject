@@ -9,6 +9,10 @@ import { permsOf, ROLES } from './_perms.js';
 const scrypt = promisify(crypto.scrypt);
 const SCRYPT = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export const SESSION_HOURS = 12;            // một ca làm việc; hết hạn thì đăng nhập lại
+// Không thao tác: trình duyệt tự khóa sau 15 phút (app.js IDLE_MIN) và xóa phiên. Máy chủ chốt chặn thêm: phiên không có
+// lượt gọi nào trong 20 phút thì hết hạn (máy gập nắp / tắt trình duyệt không kịp khóa, cookie bị lấy cắp). Lệch 5 phút
+// so với 15 để máy chủ không bao giờ cắt trước khi trình duyệt khóa (app đang dùng gọi máy chủ ít nhất mỗi 15 giây).
+export const SESSION_IDLE_MIN = 20;
 export const MAX_FAILED = 5;                // sai 5 lần liền → khóa tài khoản
 export const LOCK_MINUTES = 15;
 export const IP_MAX_FAILED = 20;            // một địa chỉ IP sai 20 lần / 15 phút → tạm chặn
@@ -77,7 +81,7 @@ const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 // ---------- phiên ----------
 export async function createSession(req, user) {
   const d = await db(), token = crypto.randomBytes(32).toString('base64url'), t = now();
-  const exp = new Date(Date.now() + SESSION_HOURS * 36e5).toISOString();
+  const exp = new Date(Date.now() + SESSION_IDLE_MIN * 6e4).toISOString(); // trượt theo mỗi lượt gọi (sessionUser), tối đa SESSION_HOURS
   await d.run(`DELETE FROM sessions WHERE expires_at < $1`, [t]); // dọn phiên hết hạn
   await d.run(`INSERT INTO sessions (id, user_id, facility, created_at, expires_at, ip, ua) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [sha(token), user.id, user.facility, t, exp, clientIp(req), (req.headers.get('user-agent') || '').slice(0, 200)]);
@@ -97,11 +101,16 @@ export async function sessionUser(req) {
   const token = readToken(req);
   if (!token) return null;
   const d = await db();
-  const rows = await d.all(`SELECT s.id AS sid, s.expires_at, u.*, f.name AS facility_name, f.enabled AS facility_enabled, f.perms AS facility_perms
+  const rows = await d.all(`SELECT s.id AS sid, s.expires_at, s.created_at AS s_created, u.*, f.name AS facility_name, f.enabled AS facility_enabled, f.perms AS facility_perms
     FROM sessions s JOIN users u ON u.id = s.user_id JOIN facilities f ON f.code = u.facility WHERE s.id = $1`, [sha(token)]);
   const u = rows[0];
   if (!u) return null;
   if (u.expires_at < now() || !+u.active || !+u.facility_enabled) { await d.run(`DELETE FROM sessions WHERE id = $1`, [u.sid]); return null; }
+  // Gia hạn trượt: hạn mới = bây giờ + SESSION_IDLE_MIN, không quá SESSION_HOURS kể từ lúc đăng nhập.
+  // Chỉ ghi khi hạn đổi ≥ 1 phút → mỗi phiên tối đa ~1 lần ghi / phút (bớt tải Neon). Phiên cũ (hạn 12 giờ) cũng rút về 20 phút.
+  const cap = new Date(u.s_created).getTime() + SESSION_HOURS * 36e5;
+  const want = Math.min(cap, Date.now() + SESSION_IDLE_MIN * 6e4);
+  if (Math.abs(want - new Date(u.expires_at).getTime()) >= 6e4) await d.run(`UPDATE sessions SET expires_at = $1 WHERE id = $2`, [new Date(want).toISOString(), u.sid]);
   return u;
 }
 

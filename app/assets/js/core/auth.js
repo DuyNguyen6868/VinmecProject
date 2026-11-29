@@ -5,6 +5,9 @@
 (function (VM) {
   const URL_ = 'api/auth', FAC = 'vmhub.facility';
   let expiredFn = null, expiring = false;
+  // Màn hình đang khóa vì không thao tác (app.js): không gọi API nào (phiên trên máy chủ đã xóa), 401 không đá về màn đăng nhập
+  let locked = false;
+  const holds = new Set(); // việc đang chạy dài không cần chạm máy (VD quét hóa đơn hàng loạt) → không tính là "không thao tác"
 
   // → { status, data, error, network, noServer }
   async function request(url, method = 'GET', body) {
@@ -22,12 +25,13 @@
 
   /** API cần đăng nhập (VD api/drugs): 401 → báo hết phiên, đưa về màn đăng nhập */
   async function api(url, body) {
+    if (locked) return { status: 0, locked: true, error: 'Màn hình đang khóa – nhập mật khẩu để tiếp tục.' };
     const r = await request(url, body ? 'POST' : 'GET', body);
-    if (r.status === 401 && VM.store.currentUser()) expired();
+    if (r.status === 401 && VM.store.currentUser() && !locked) expired();
     return r;
   }
   function expired() {
-    if (expiring || !expiredFn) return;
+    if (expiring || !expiredFn || locked) return;
     expiring = true;
     try { expiredFn(); } finally { setTimeout(() => { expiring = false; }, 1000); }
   }
@@ -52,6 +56,12 @@
     api, toLocal, lastFacility, rememberFacility,
     expired: () => { if (VM.store.currentUser()) expired(); },
     onExpired: fn => { expiredFn = fn; },
+    IDLE_MIN: 15, // không thao tác 15 phút → khóa, nhập lại mật khẩu (người dùng chọn 30/11/2026)
+    isLocked: () => locked,
+    setLocked: v => { locked = !!v; },
+    /** hold('batch', true) khi bắt đầu việc dài không cần chạm máy, hold('batch', false) khi xong */
+    hold: (key, on) => { if (on) holds.add(key); else holds.delete(key); },
+    held: () => holds.size > 0,
     // Kiểm tra nhanh phía trình duyệt cho đỡ phải chờ máy chủ (máy chủ vẫn kiểm tra lại)
     passwordProblem(pw, username) {
       const s = String(pw || '');

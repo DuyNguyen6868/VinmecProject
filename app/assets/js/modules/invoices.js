@@ -874,6 +874,7 @@
     const b = batch;
     if (!b || b.running || !b.items.some(it => it.status === 'wait')) return;
     b.running = true; b.stop = false; b.fatal = '';
+    VM.auth.hold('batch', true); // đang quét: không khóa màn hình vì không thao tác (khóa sẽ xóa phiên → lô quét dừng)
     let lock = null;
     try { lock = navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch (_) { } // điện thoại không tắt màn hình khi đang chờ
     const leave = e => { e.preventDefault(); e.returnValue = ''; };
@@ -904,6 +905,7 @@
     window.removeEventListener('beforeunload', leave);
     try { lock && lock.release(); } catch (_) { }
     b.running = false;
+    VM.auth.hold('batch', false);
     if (batch !== b) return;
     paintBatch();
     const ok = b.items.filter(x => x.status === 'ok').length, err = b.items.filter(x => x.status === 'err').length;

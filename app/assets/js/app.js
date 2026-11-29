@@ -157,6 +157,8 @@
     const same = !!(prev && prev.id === u.id && prev.facility === u.facility);
     if (resume && same && prev.loginAt) u.loginAt = prev.loginAt;
     VM.store.setUser(u);
+    try { localStorage.removeItem(LOCK); } catch (_) { } // vừa đăng nhập (tab này / tab khác): bỏ trạng thái khóa
+    touch(); lastPing = Date.now();
     if (!(resume && same)) { VM.store.log('Vào ca', 'Phiên làm việc', `${u.role} · ${u.facilityName}`); VM.store.save('login'); }
     VM.drugs.start();
     VM.sync.start(); // đồng bộ đơn bán / sổ vay / hóa đơn / tồn kho với các máy cùng cơ sở
@@ -167,7 +169,8 @@
     gate(`<div class="lg-wait">${icon('clock')} Đang kiểm tra đăng nhập…</div>`);
     const r = await VM.auth.me();
     if (r.status === 200 && r.data && r.data.user) return enter(r.data.user, true);
-    VM.store.setUser(null);
+    // Tab khác đang khóa màn hình (phiên đã xóa): giữ vmhub.session để tab đó không bị đá ra – đăng nhập ở đây sẽ mở khóa tab đó
+    if (!(r.status === 401 && localStorage.getItem('vmhub.lock'))) VM.store.setUser(null);
     if (r.noServer) return renderNoServer();
     if (r.status === 401) return startLogin();
     renderError(r.error);
@@ -176,6 +179,7 @@
   // Phiên hết hạn / bị đăng xuất từ máy chủ (đổi mật khẩu, bị khóa) / đăng xuất ở tab khác → về màn đăng nhập, dữ liệu trên máy giữ nguyên
   function kickOut(msg) {
     if (!VM.store.currentUser() && !$('#app') && !$('.chooser')) return;
+    endLock();
     unbindChooser();
     VM.ui.teardown();
     if (VM.tour) VM.tour.clearSession();
@@ -183,8 +187,140 @@
     $('#modalRoot').innerHTML = '';
     startLogin(msg);
   }
-  VM.auth.onExpired(() => kickOut('Phiên đăng nhập đã hết hạn hoặc tài khoản vừa được đổi mật khẩu / khóa. Đăng nhập lại để tiếp tục – dữ liệu trên máy vẫn còn.'));
+  // Chỉ tab đang trong ca: tab đang ở màn đăng nhập vẫn còn vòng đồng bộ chạy theo phiên chung, gặp 401 không được xóa phiên của tab khác (VD tab đang khóa màn hình)
+  VM.auth.onExpired(() => inShift() && kickOut('Phiên đăng nhập đã hết hạn hoặc tài khoản vừa được đổi mật khẩu / khóa. Đăng nhập lại để tiếp tục – dữ liệu trên máy vẫn còn.'));
   window.addEventListener('storage', e => { if (e.key === 'vmhub.session' && !e.newValue && ($('#app') || $('.chooser'))) kickOut('Bạn vừa kết thúc ca ở một tab khác.'); });
+
+  // ---------- Khóa màn hình khi không thao tác (30/11/2026) ----------
+  // Không ai chạm chuột / phím / màn hình VM.auth.IDLE_MIN (15) phút → che màn hình, gửi nốt dữ liệu, xóa phiên trên máy chủ.
+  // Mở khóa: chỉ gõ mật khẩu của người đang trong ca → về đúng chỗ đang làm (form gõ dở vẫn còn). "Đổi người" → màn đăng nhập.
+  // Nhiều tab: thời điểm thao tác cuối dùng chung qua localStorage (vmhub.act); khóa / mở ở 1 tab thì các tab khác theo (vmhub.lock).
+  // Đang quét hóa đơn hàng loạt (VM.auth.hold) không tính là không thao tác.
+  const IDLE_MS = VM.auth.IDLE_MIN * 60e3, ACT = 'vmhub.act', LOCK = 'vmhub.lock', KEEPALIVE = 5 * 60e3;
+  let lastAct = Date.now(), actT = 0, actSaved = 0, lastPing = Date.now(), lk = null; // lk = { ov, inerted, swallow, done, focus, title, uid, fac }
+  const inShift = () => !!(VM.store.currentUser() && ($('#app') || $('.chooser')));
+  const idleFor = () => Date.now() - Math.max(lastAct, +localStorage.getItem(ACT) || 0);
+  function touch() {
+    lastAct = Date.now();
+    if (lastAct - actSaved > 10e3) { actSaved = lastAct; try { localStorage.setItem(ACT, String(lastAct)); } catch (_) { } }
+  }
+  function onAct() {
+    const t = Date.now();
+    if (lk || t - actT < 1000) return;
+    actT = t;
+    // Thao tác đầu tiên sau khi máy ngủ / gập nắp quá hạn (bộ đếm giờ chưa kịp chạy) → khóa, không tính là thao tác
+    if (inShift() && !VM.auth.held() && idleFor() > IDLE_MS) return lockScreen();
+    touch();
+    // Giữ phiên trên máy chủ (hết hạn sau 20 phút không có lượt gọi) cả khi tab này không phải tab đang đồng bộ
+    if (inShift() && document.visibilityState === 'visible' && t - lastPing > KEEPALIVE) {
+      lastPing = t;
+      VM.auth.me().then(r => { if (r.status === 401) VM.auth.expired(); });
+    }
+  }
+  function tick() {
+    if (lk || !inShift()) return;
+    if (VM.auth.held()) return touch();
+    if (idleFor() > IDLE_MS) lockScreen();
+  }
+  ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach(ev => window.addEventListener(ev, onAct, { capture: true, passive: true }));
+  setInterval(tick, 15e3);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
+
+  /** fromOther: tab khác vừa khóa (phiên đã xóa ở tab đó) → chỉ che màn hình */
+  function lockScreen(fromOther) {
+    if (lk || !inShift()) return;
+    const u = VM.store.currentUser();
+    if (VM.tour && VM.tour.active) VM.tour.clearSession();
+    const ov = document.createElement('div');
+    ov.className = 'lock-ov'; ov.id = 'lockRoot';
+    ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', 'lkTitle');
+    ov.innerHTML = `<div class="login-card lock-card">
+      <div class="lock-ic">${icon('shield')}</div>
+      <h1 id="lkTitle">Màn hình đã khóa</h1>
+      <p class="muted" style="margin:0">Không có thao tác trong ${VM.auth.IDLE_MIN} phút. Nhập mật khẩu để tiếp tục – công việc đang làm dở vẫn giữ nguyên.</p>
+      <div class="lg-fac lock-me"><span class="avatar">${esc(VM.initials(u.name))}</span><span><b>${esc(u.name)}</b><small>${esc(u.facilityName || u.facility)} · ${esc(u.username || '')}</small></span><button type="button" class="linkbtn" id="lkSwitch">Đổi người</button></div>
+      <form novalidate>
+        <input type="text" autocomplete="username" value="${esc(u.username || '')}" hidden>
+        ${pwField('lkPw', 'Mật khẩu', 'current-password')}
+        <span class="hint lg-caps" id="lgCaps" hidden>${icon('alert', 's')} Đang bật Caps Lock</span>
+        <div class="alert bad hidden" id="lgErr" role="alert"></div>
+        <button class="btn primary xl block" id="lgGo" type="submit">${icon('arrowr')} Mở khóa</button>
+      </form></div>`;
+    // Phía sau không bấm / focus được; phím tắt của màn phía sau (POS, Sổ vay, hộp thoại…) không chạy khi gõ mật khẩu
+    const inerted = Array.from(document.body.children).filter(el => el.tagName !== 'SCRIPT' && el.id !== 'toasts' && !el.inert);
+    inerted.forEach(el => { el.inert = true; });
+    const swallow = e => { if (!(e.target instanceof Node && ov.contains(e.target))) e.preventDefault(); e.stopImmediatePropagation(); };
+    window.addEventListener('keydown', swallow, true);
+    document.body.appendChild(ov);
+    lk = { ov, inerted, swallow, focus: document.activeElement, title: document.title, uid: u.id, fac: u.facility };
+    document.title = 'Đã khóa · V-Pharma Hub';
+    lk.done = (async () => {
+      if (!fromOther) {
+        try { localStorage.setItem(LOCK, JSON.stringify({ at: Date.now(), id: u.id })); } catch (_) { }
+        VM.store.log('Khóa màn hình', 'Phiên làm việc', `Không thao tác ${VM.auth.IDLE_MIN} phút`);
+        VM.store.save('lock');
+        await VM.sync.flush(6000).catch(() => false); // gửi nốt thay đổi trước khi xóa phiên
+      }
+      VM.auth.setLocked(true);
+      if (!fromOther) await VM.auth.logout(); // xóa phiên trên máy chủ → không ai dùng tiếp được, kể cả qua DevTools
+    })();
+    const pw = ov.querySelector('#lkPw');
+    ov.querySelector('#lkSwitch').onclick = switchUser;
+    bindForm(ov, async show => {
+      if (!pw.value) { show('Nhập mật khẩu.'); pw.focus(); return; }
+      await lk.done;
+      const me = VM.store.currentUser() || u, pass = pw.value;
+      const r = await VM.auth.login(me.facility, me.username, pass);
+      if (!lk) return; // tab khác đã mở khóa / đổi người trong lúc chờ
+      if (r.status !== 200 || !r.data || !r.data.user) { show(r.noServer ? 'Máy chủ này không có chức năng đăng nhập.' : r.error); pw.value = ''; pw.focus(); return; }
+      const nu = r.data.user;
+      if (nu.mustChange) { kickOut(); return renderPassword(nu, pass); } // vừa bị đặt lại mật khẩu trong lúc khóa
+      const loc = VM.auth.toLocal(nu);
+      loc.loginAt = me.loginAt || loc.loginAt;
+      VM.store.setUser(loc);
+      try { localStorage.removeItem(LOCK); } catch (_) { }
+      unlocked();
+    });
+    setTimeout(() => { if (pw.isConnected) pw.focus(); }, 30);
+  }
+  // Gỡ màn khóa (không đụng tới phiên)
+  function endLock() {
+    if (!lk) return;
+    const { ov, inerted, swallow, title } = lk;
+    window.removeEventListener('keydown', swallow, true);
+    inerted.forEach(el => { el.inert = false; });
+    ov.remove();
+    document.title = title;
+    lk = null;
+    VM.auth.setLocked(false);
+  }
+  // Đã đăng nhập lại (ở tab này hoặc tab khác) → về đúng chỗ đang làm
+  function unlocked() {
+    const f = lk && lk.focus;
+    endLock();
+    touch(); lastPing = Date.now();
+    if ($('#app')) { VM.ui.renderMe(); VM.ui.renderNav(); }
+    VM.sync.soon(50);
+    VM.drugs.sync();
+    if (f && f.isConnected && f !== document.body && f.focus) { try { f.focus(); } catch (_) { } }
+  }
+  async function switchUser() {
+    if (lk) await lk.done;
+    try { localStorage.removeItem(LAST); } catch (_) { } // người khác đăng nhập: không điền sẵn tên người cũ
+    kickOut();
+    try { localStorage.removeItem(LOCK); } catch (_) { }
+    const f = VM.auth.lastFacility();
+    if (f) renderLogin(f);
+  }
+  window.addEventListener('storage', e => {
+    if (e.key !== LOCK) return;
+    if (e.newValue) { if (!lk) lockScreen(true); return; }
+    if (!lk) return;
+    // Tab khác đã mở khóa / đăng nhập: cùng người thì mở theo, người khác thì về màn đăng nhập
+    const me = VM.store.currentUser();
+    if (me && me.id === lk.uid && me.facility === lk.fac) unlocked();
+    else kickOut('Tài khoản khác vừa đăng nhập ở tab khác.');
+  });
 
   function changePassword() {
     const u = VM.store.currentUser() || {};
