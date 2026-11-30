@@ -57,6 +57,13 @@
     if (/thuoc|otc/.test(n)) return 'otc';
     return 'other';
   }
+  // Nhóm theo tiền tố mã OH của khoa (VD AA.02.01.01.0032): AA thuốc, AC TPCN, AE vật tư, AD dược mỹ phẩm + AG hàng khác → Khác.
+  // Tiền tố lạ / mã không theo dạng này → '' (dùng nhóm chọn trong hộp nhập).
+  const CODE_CAT = { AA: 'otc', AC: 'supp', AE: 'device', AD: 'other', AG: 'other' };
+  function catFromCode(code) {
+    const m = /^\s*([A-Z]{2})\.\d/i.exec(String(code ?? ''));
+    return (m && CODE_CAT[m[1].toUpperCase()]) || '';
+  }
   const storeLabel = code => code === 'Y001' ? 'Kho Nhà thuốc' : code === 'Y003' ? 'Kho nội trú' : VM.store.storeName(code);
   function storeFrom(v) {
     const raw = String(v || '').trim(), n = VM.normalize(raw).replace(/\s+/g, '');
@@ -262,6 +269,13 @@
         if (delB) delB.onclick = () => { close(); setTimeout(() => removeProducts([p]), 0); };
         const adjB = el.querySelector('#pAdj');
         if (adjB) adjB.onclick = () => { close(); setTimeout(() => adjustStock(p.id), 0); };
+        // Thêm mới: gõ mã OH (AA. / AC. / AE. / AD. / AG.) → tự chọn nhóm, trừ khi người nhập đã tự chọn nhóm
+        const codeIn = el.querySelector('[name="code"]'), catIn = el.querySelector('[name="category"]');
+        if (!p && codeIn && catIn) {
+          let picked = false;
+          catIn.addEventListener('change', () => { picked = true; });
+          codeIn.addEventListener('input', () => { const c = catFromCode(codeIn.value); if (c && !picked) catIn.value = c; });
+        }
         const rows = el.querySelector('#uRows'), defSel = el.querySelector('#defUnit'), unitIn = el.querySelector('#pUnit');
         const extras = () => $$('tr', rows).map(tr => ({ name: tr.querySelector('[data-un]').value.trim(), factor: Math.floor(VM.parseNum(tr.querySelector('[data-uf]').value)) || 0, price: Math.round(VM.parseNum(tr.querySelector('[data-up]').value)) })).filter(u => u.name || u.price);
         const syncDef = () => {
@@ -416,7 +430,7 @@
     let stock;
     if (str('stock') !== '') stock = Math.max(0, Math.floor(VM.parseNum(o.stock)));
     else if (str('qtyU') !== '') stock = Math.max(0, Math.round(VM.parseNum(o.qtyU) * rowFactor));
-    return { line, o, units, stock, expiry, errs, exists, cat: catFrom(o.category) };
+    return { line, o, units, stock, expiry, errs, exists, cat: catFrom(o.category), codeCat: catFromCode(o.code) };
   }
 
   async function importFile(file) {
@@ -447,17 +461,20 @@
     });
     if (!head()) parsed.forEach(x => { if (!x.exists) x.errs.unshift('mã mới – chỉ Trưởng khoa được thêm thuốc mới'); });
     const ok = parsed.filter(x => !x.errs.length), bad = parsed.filter(x => x.errs.length);
-    const newNoCat = noCat && ok.some(x => !x.exists);
-    const catTag = (x, c) => x.cat || (x.exists && x.exists.category) ? `<span class="tag ${c}">${esc(CAT[c].short)}</span>` : `<span class="tag ${c}" data-defcat>${esc(CAT[c].short)}</span>`;
+    // Thuốc mới không có ô Nhóm: lấy nhóm theo mã OH; mã không theo dạng đó mới dùng ô chọn nhóm. Thuốc đã có giữ nhóm cũ.
+    const fixedCat = x => x.cat || (x.exists && x.exists.category) || (!x.exists && x.codeCat) || '';
+    const newNoCat = noCat && ok.some(x => !fixedCat(x)), byCode = ok.filter(x => !x.cat && !x.exists && x.codeCat);
+    const catTag = (x, c) => fixedCat(x) ? `<span class="tag ${c}">${esc(CAT[c].short)}</span>` : `<span class="tag ${c}" data-defcat>${esc(CAT[c].short)}</span>`;
     VM.ui.modal({
       title: 'Xem trước dữ liệu nhập', sub: esc(file.name), ic: 'upload', size: 'xl',
       body: `<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="card kpi"><div class="kpi-ic">${icon('plus')}</div><div><span>Thêm mới</span><strong>${ok.filter(x => !x.exists).length}</strong></div></div><div class="card kpi"><div class="kpi-ic info">${icon('refresh')}</div><div><span>Cập nhật theo mã</span><strong>${ok.filter(x => x.exists).length}</strong></div></div><div class="card kpi"><div class="kpi-ic ${bad.length ? 'danger' : ''}">${icon('alert')}</div><div><span>Lỗi – bỏ qua</span><strong style="color:${bad.length ? 'var(--danger)' : 'inherit'}">${bad.length}</strong></div></div></div>
         ${bad.length ? `<div class="alert bad" style="margin-bottom:12px">${icon('alert', 's')}<div>${bad.slice(0, 8).map(x => `Dòng ${x.line}: ${esc(x.errs.join(', '))}`).join('<br>')}${bad.length > 8 ? '<br>…' : ''}</div></div>` : ''}
         ${ok.length ? `<div class="table-wrap imp-prev"><table class="t"><thead><tr><th></th><th>Mã hàng</th><th>Tên hàng</th><th>Nhóm</th><th>Hàm lượng</th><th>Kho</th><th>ĐVT</th><th class="num">Giá bán</th><th class="num">Tồn</th><th>HSD</th><th>Số lô</th></tr></thead><tbody>
-          ${ok.slice(0, 12).map(x => { const c = x.cat || (x.exists && x.exists.category) || (noCat ? 'otc' : 'other'), u = x.units[0]; return `<tr><td>${x.exists ? VM.ui.pill('info', 'Cập nhật', 'refresh') : VM.ui.pill('ok', 'Mới', 'plus')}</td><td class="mono">${esc(x.o.code)}</td><td><b>${esc(x.o.name)}</b></td><td>${catTag(x, c)}</td><td>${esc(x.o.strength ?? (x.exists && x.exists.strength) ?? '')}</td><td>${esc(storeLabel(storeFrom(x.o.store) || (x.exists && x.exists.store) || 'Y001'))}</td><td>${esc(u.name)}</td><td class="num">${money(u.price)}</td><td class="num">${x.stock === undefined ? '<span class="muted">giữ nguyên</span>' : num(x.stock)}</td><td>${VM.fmtDate(x.expiry)}</td><td class="mono">${esc(x.o.lot ?? '')}</td></tr>`; }).join('')}
+          ${ok.slice(0, 12).map(x => { const c = fixedCat(x) || (noCat ? 'otc' : 'other'), u = x.units[0]; return `<tr><td>${x.exists ? VM.ui.pill('info', 'Cập nhật', 'refresh') : VM.ui.pill('ok', 'Mới', 'plus')}</td><td class="mono">${esc(x.o.code)}</td><td><b>${esc(x.o.name)}</b></td><td>${catTag(x, c)}</td><td>${esc(x.o.strength ?? (x.exists && x.exists.strength) ?? '')}</td><td>${esc(storeLabel(storeFrom(x.o.store) || (x.exists && x.exists.store) || 'Y001'))}</td><td>${esc(u.name)}</td><td class="num">${money(u.price)}</td><td class="num">${x.stock === undefined ? '<span class="muted">giữ nguyên</span>' : num(x.stock)}</td><td>${VM.fmtDate(x.expiry)}</td><td class="mono">${esc(x.o.lot ?? '')}</td></tr>`; }).join('')}
           ${ok.length > 12 ? `<tr><td colspan="11" class="muted small">… và ${ok.length - 12} dòng nữa</td></tr>` : ''}</tbody></table></div>` : ''}
         ${skipped.length || dupCol.length ? `<div class="alert info" id="impSkip" style="margin:12px 0">${icon('shield', 's')}<span>Bỏ qua, <b>không lưu</b> vào app: ${skipped.concat(dupCol.map(h => h + ' (cột thứ 2 cùng loại)')).map(h => '“' + esc(h) + '”').join(', ')}.</span></div>` : ''}
-        ${newNoCat ? `<div class="field" style="max-width:360px;margin:12px 0"><label for="impCat">File không có cột “Nhóm hàng” – xếp thuốc <b>mới</b> vào nhóm</label>
+        ${byCode.length ? `<div class="alert info" id="impByCode" style="margin:12px 0">${icon('check', 's')}<span><b>${byCode.length}</b> thuốc mới tự xếp nhóm theo mã OH: ${Object.keys(CAT).map(k => [k, byCode.filter(x => x.codeCat === k).length]).filter(([, n]) => n).map(([k, n]) => `${esc(CAT[k].label)} ${n}`).join(' · ')} <span class="muted small">(AA Thuốc · AC TPCN · AE Vật tư · AD, AG Khác)</span></span></div>` : ''}
+        ${newNoCat ? `<div class="field" style="max-width:360px;margin:12px 0"><label for="impCat">${byCode.length ? 'Thuốc mới có mã không theo dạng mã OH – xếp vào nhóm' : 'File không có cột “Nhóm hàng” – xếp thuốc <b>mới</b> vào nhóm'}</label>
           <select class="select" id="impCat">${Object.keys(CAT).map(k => `<option value="${k}" ${k === 'otc' ? 'selected' : ''}>${esc(CAT[k].label)}</option>`).join('')}</select>
           <span class="muted small">Thuốc đã có trong danh mục giữ nhóm cũ. Sửa từng thuốc sau ở Danh mục.</span></div>` : ''}
         ${T() && opt.noExpiry && ok.some(x => !x.exists) ? `<div class="alert warn" style="margin:12px 0">${icon('alert', 's')}<span>File không có cột “Hạn sử dụng”: thuốc mới được thêm với HSD trống, tồn 0. Nhập tồn / lô / HSD sau (form sửa hoặc file mẫu).</span></div>` : ''}
@@ -472,10 +489,10 @@
         if (catSel) catSel.onchange = () => el.querySelectorAll('[data-defcat]').forEach(t => { t.className = 'tag ' + defCat(); t.textContent = CAT[defCat()].short; });
         const has = (o, k) => o[k] !== undefined && o[k] !== null && String(o[k]).trim() !== '';
         // Thông tin gốc của 1 dòng (gộp với mặt hàng đã có: ô trống thì giữ giá trị cũ)
-        const master = ({ o, units, exists, cat }) => {
+        const master = ({ o, units, exists, cat, codeCat }) => {
           const p = exists || {}, sorted = sortUnits(units), st = VM.normalize(String(o.status || '')).replace(/\s+/g, '');
           return {
-            code: String(o.code).trim(), name: String(o.name).trim(), category: cat || p.category || (noCat ? defCat() : 'other'),
+            code: String(o.code).trim(), name: String(o.name).trim(), category: cat || p.category || (!exists && codeCat) || (noCat ? defCat() : 'other'),
             strength: has(o, 'strength') ? String(o.strength).trim() : (p.strength || ''),
             store: (has(o, 'store') && storeFrom(o.store)) || p.store || 'Y001',
             sap: has(o, 'sap') ? String(o.sap).trim() : (p.sap || ''), gtin: has(o, 'gtin') ? String(o.gtin).replace(/\D/g, '') : (p.gtin || ''),
@@ -515,7 +532,7 @@
     });
   }
 
-  VM.catalog = { openEditor, removeProducts, catFrom, storeFrom, parseRow, HEAD };
+  VM.catalog = { openEditor, removeProducts, catFrom, catFromCode, storeFrom, parseRow, HEAD };
   VM.ui.register({ id: 'catalog', title: 'Danh mục hàng', group: 'retail', icon: 'package', perm: 'catalog', render, detail: true,
     badge: () => { const n = S().products.filter(p => p.active && VM.store.productIssue(p) && VM.store.productIssue(p).level === 'bad').length; return { n, title: n + ' mặt hàng hết hàng/hết hạn' }; },
     tour: () => [
