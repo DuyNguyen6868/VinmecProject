@@ -166,6 +166,31 @@ await step('A3', 'Tấn công', 'Ghi nhật ký giả mạo tên Trưởng khoa'
   return { pass: a && a.userId === 'DS02', note: 'nhật ký ghi người: ' + (a && a.userId) };
 });
 
+// Hàng ngoài danh mục ("Thêm hàng mới" ở Bán hàng): chỉ người có catalog_edit – Dược sĩ không còn nút, gọi thẳng api/sync cũng bị chặn
+const spItem = { productId: '', code: 'DACBIET', sap: '', name: 'Hàng ngoài danh mục thử', lot: '', store: '', unit: 'Cái', factor: 1, qty: 1, price: 1000, listPrice: 1000, total: 1000, special: true, seller: '' };
+await step('A5', 'Tấn công', 'Dược sĩ gọi thẳng api/sync tạo đơn bán có hàng ngoài danh mục', async () => {
+  const s = Object.assign({}, sale, { id: 's_sp1', code: 'ORD-20261130-Q1-0011', sellerId: 'DS01', sellerName: 'DS Một', status: 'paid', items: [spItem], total: 1000 });
+  const r = await push(D1, [{ c: 'sales', id: s.id, d: s }]);
+  return { pass: !(await srow('sales', s.id)) && r.data.rejected === 1, note: 'máy chủ từ chối ' + r.data.rejected + ' bản ghi' };
+});
+await step('A5', 'Tấn công', 'Dược sĩ thêm dòng hàng ngoài danh mục vào đơn của chính mình', async () => {
+  const s = Object.assign({}, sale, { id: 's_sp2', code: 'ORD-20261130-Q1-0012', status: 'paid' });
+  await push(D1, [{ c: 'sales', id: s.id, d: s }]);
+  await push(D1, [{ c: 'sales', id: s.id, d: Object.assign({}, s, { items: [...s.items, spItem], total: 6000 }) }]);
+  const x = await sdata('sales', s.id);
+  return { pass: x && x.items.length === 1 && x.total === 5000, note: 'số dòng trên máy chủ: ' + (x && x.items.length) };
+});
+await step('A5', 'Hợp lệ', 'Trưởng khoa bán hàng ngoài danh mục vẫn được', async () => {
+  const s = Object.assign({}, sale, { id: 's_sp3', code: 'ORD-20261130-Q1-0013', status: 'paid', items: [spItem], total: 1000 });
+  await push(TK, [{ c: 'sales', id: s.id, d: s }]);
+  const x = await sdata('sales', s.id);
+  return !!(x && x.items[0].special && x.sellerId === 'TK01');
+});
+await step('A5', 'Hợp lệ', 'Dược sĩ đánh dấu "Đã nhập OH/SAP" cho đơn có hàng ngoài danh mục của Trưởng khoa vẫn được', async () => {
+  await push(D2, [{ c: 'sales', id: 's_sp3', d: Object.assign({}, await sdata('sales', 's_sp3'), { recon: 'done', reconAt: today, reconBy: 'DS Hai' }) }]);
+  return (await sdata('sales', 's_sp3')).recon === 'done';
+});
+
 // Đăng nhập sai: kẻ tấn công ở IP 203.0.113.x
 const tries = async (user, ip, n) => { const r = []; for (let i = 0; i < n; i++) { const x = await login(user, ip, 'Sai-mat-khau-' + i); r.push(x.status + ' ' + String(x.data && x.data.error || '').replace(/\d+ phút/, 'N phút')); } return r; };
 await step('A4', 'Tấn công', 'Người ngoài nhập sai 5 lần → khóa được dược sĩ đang làm ở quầy', async () => {

@@ -57,6 +57,13 @@ async function quotaOk(d, fac, incoming) {
   return true;
 }
 
+// Đơn bán gửi lên có dòng hàng ngoài danh mục (special) mà bản trên máy chủ chưa có? (sửa / hủy đơn cũ đã có dòng đó thì không tính)
+const specialKeys = s => (Array.isArray(s && s.items) ? s.items : []).filter(i => i && i.special).map(i => JSON.stringify([i.name, i.unit, i.qty, i.price]));
+function addsSpecial(dd, live) {
+  const had = specialKeys(live);
+  return specialKeys(dd).some(k => { const j = had.indexOf(k); if (j < 0) return true; had.splice(j, 1); return false; });
+}
+
 /**
  * Kiểm tra + chuẩn hóa 1 bản ghi gửi lên theo quyền của người gửi. Sửa x.d tại chỗ (đóng dấu người gửi, lấy thông tin thuốc gốc).
  * → true (nhận) / false (từ chối: trả về bản trên máy chủ, máy gửi tự lấy lại).
@@ -82,6 +89,7 @@ function vet(x, user, prev, drugs) {
     return true;
   }
   if (x.c === 'sales') {
+    if (!editor && addsSpecial(dd, live)) return false; // hàng ngoài danh mục ("Thêm hàng mới") chỉ người có catalog_edit được bán (30/11/2026)
     if (!live) { dd.sellerId = me; dd.sellerName = user.name; return true; } // đơn mới: người bán = người đang đăng nhập
     if (can(user, 'cancel_any')) return true;
     dd.sellerId = live.sellerId; dd.sellerName = live.sellerName;

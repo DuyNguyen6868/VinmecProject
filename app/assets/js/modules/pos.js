@@ -34,8 +34,9 @@
   function render(view, top) {
     loadDraft(); hl = 0; moved = false;
     const ai = S().settings.ai, mode = VM.ai.MODES[ai.stt] || VM.ai.MODES.off;
+    // "Thêm hàng mới" (hàng ngoài danh mục): chỉ người có quyền sửa danh mục (Trưởng khoa / Quản trị); Dược sĩ không thấy nút (30/11/2026, yêu cầu của khoa)
     top.innerHTML = `
-      <button class="btn" id="addSpecial" title="Thêm hàng chưa có trong danh mục vào đơn">${icon('plus')}<span class="label">Thêm hàng mới</span></button>
+      ${canSpecial() ? `<button class="btn" id="addSpecial" title="Thêm hàng chưa có trong danh mục vào đơn">${icon('plus')}<span class="label">Thêm hàng mới</span></button>` : ''}
       <button class="btn" id="posXls" title="Xuất Excel đơn bán theo ngày / tuần / tháng / khoảng thời gian / tất cả">${icon('download')}<span class="label">Báo cáo bán hàng</span></button>
       <button class="btn" id="newOrderBtn" title="Đơn mới (F9)">${icon('cart')}<span class="label">Đơn mới</span> <span class="kbd hide-m">F9</span></button>`;
     view.innerHTML = `
@@ -87,7 +88,7 @@
     $('#posXls').onclick = () => VM.history.openExport(false);
     $('#micBtn').onclick = toggleVoice;
     $('#micTip').onclick = openVoiceTips;
-    $('#addSpecial').onclick = openSpecial;
+    if ($('#addSpecial')) $('#addSpecial').onclick = openSpecial;
     $('#clearCart').onclick = async () => { if (!draft.items.length) return; if (await VM.ui.confirm({ title: 'Xóa toàn bộ giỏ hàng?', message: 'Các mặt hàng đã chọn sẽ bị xóa khỏi đơn đang tạo.', ok: 'Xóa giỏ', danger: true })) { draft.items = []; saveDraft(); renderCart(); } };
     $('#payQr').onclick = () => openPay('qr');
     $('#payCash').onclick = () => openPay('cash');
@@ -260,7 +261,9 @@
     });
   }
 
+  function canSpecial() { return VM.store.can('catalog_edit'); }
   function openSpecial() {
+    if (!canSpecial()) { VM.ui.toast('Chỉ Trưởng khoa được thêm hàng ngoài danh mục', 'warn'); return; }
     const u = VM.store.currentUser();
     VM.ui.modal({
       title: 'Thêm hàng mới', sub: 'Hàng chưa có trong danh mục (theo nhu cầu khách). Ghi rõ người bán để đối soát.', ic: 'package',
@@ -591,6 +594,6 @@
       { el: '.cart', title: 'Giỏ hàng', text: 'Mỗi mặt hàng một dòng: đổi ĐVT, tăng/giảm số lượng ngay trên dòng. Đơn giá lấy theo Danh mục, không sửa tại quầy. Giỏ đang dở được giữ lại khi đổi ca.' },
       { el: '.pay-btns', title: 'Thanh toán', text: '<kbd>F4</kbd> chuyển khoản QR · <kbd>F8</kbd> tiền mặt. Sau khi thanh toán có thể in phiếu.' },
       { el: '#detailBtn', title: 'Hiển thị tất cả', text: 'Mặc định chỉ hiện thông tin cần thiết. Bấm để xem thêm mã hàng, lô, HSD, tồn kho, mã đơn… bấm lại để thu gọn.' },
-      { el: '#newOrderBtn', title: 'Đơn mới, thêm hàng mới, báo cáo', text: '<kbd>F9</kbd> mở đơn mới. “Thêm hàng mới” để bán mặt hàng chưa có trong danh mục; “Báo cáo bán hàng” xuất Excel đơn bán theo ngày, tuần, tháng, khoảng thời gian hoặc tất cả.' },
+      { el: '#newOrderBtn', title: 'Đơn mới, báo cáo', text: '<kbd>F9</kbd> mở đơn mới.' + (canSpecial() ? ' “Thêm hàng mới” để bán mặt hàng chưa có trong danh mục.' : '') + ' “Báo cáo bán hàng” xuất Excel đơn bán theo ngày, tuần, tháng, khoảng thời gian hoặc tất cả.' },
     ] });
 })(window.VM);

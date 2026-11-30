@@ -92,10 +92,9 @@
     // #/catalog/alert (từ cảnh báo tồn thấp ở màn Bán hàng) → mở sẵn bộ lọc "Cần chú ý", mọi nhóm
     if (arg === 'alert') { f.state = 'alert'; f.cat = ''; f.q = ''; }
     if (!T() && f.state === 'alert') f.state = 'active';
+    // Ẩn nút File mẫu + Xuất Excel (30/11/2026, yêu cầu của khoa: định dạng file danh mục sẽ khác). Hàm exportXls / HEAD / SAMPLE vẫn giữ để bật lại.
     top.innerHTML = `<input type="file" id="impFile" accept=".xlsx,.csv" hidden>
-      <button class="btn hide-m" id="tplBtn" title="Tải file Excel mẫu (10 cột)">${icon('sheet')}<span class="label">File mẫu</span></button>
       <button class="btn hide-m" id="impBtn">${icon('upload')}<span class="label">Nhập Excel</span></button>
-      <button class="btn" id="expBtn">${icon('download')}<span class="label">Xuất Excel</span></button>
       <button class="btn primary" id="addBtn" ${head() ? '' : `disabled title="${esc(ONLY_HEAD)}"`}>${icon('plus')}<span class="label">Thêm mặt hàng</span></button>`;
     view.innerHTML = `<div class="card ct-card">
         <div class="toolbar">
@@ -113,8 +112,6 @@
       onCat: k => { f.cat = k; draw(); },
     });
     $('#addBtn').onclick = () => openEditor();
-    $('#expBtn').onclick = exportXls;
-    $('#tplBtn').onclick = () => VM.xlsx.exportXlsx({ 'Danh mục': [HEAD, ...SAMPLE] }, 'Vinmec_MauNhap_DanhMuc.xlsx');
     $('#impBtn').onclick = () => $('#impFile').click();
     $('#impFile').onchange = e => { const file = e.target.files[0]; e.target.value = ''; if (file) importFile(file); };
     draw();
@@ -443,7 +440,7 @@
       const k = (rows[i] || []).map(headKey);
       if (k.includes('code') && k.includes('name')) { hi = i; keys = k; break; }
     }
-    if (hi < 0) { VM.ui.toast('Không thấy dòng tiêu đề có cột “Mã hàng” (hoặc “Mã OH”) và “Tên hàng” (hoặc “Tên thuốc”) trong 15 dòng đầu. Hãy dùng file mẫu.', 'bad', 7000); return; }
+    if (hi < 0) { VM.ui.toast('Không thấy dòng tiêu đề có cột “Mã hàng” (hoặc “Mã OH”) và “Tên hàng” (hoặc “Tên thuốc”) trong 15 dòng đầu. Kiểm tra lại file danh mục.', 'bad', 7000); return; }
     const opt = { noExpiry: !T() || !keys.includes('expiry') }, noCat = !keys.includes('category');
     // Cột có tiêu đề nhưng app không lấy (VD Tỉ lệ VAT, Giá chưa VAT, Ghi chú) – liệt kê cho người nhập biết là không lưu
     const skipped = [...new Set(rows[hi].map((h, j) => (keys[j] || !headLabel(h)) ? '' : headLabel(h)).filter(Boolean))];
@@ -538,6 +535,6 @@
     tour: () => [
       { el: '#cBar .cat-tabs', title: 'Lọc theo nhóm', text: 'Bấm <b>Thuốc</b>, <b>TPCN</b>, <b>Vật tư</b> hoặc <b>Khác</b> để chỉ xem nhóm đó; số bên cạnh là số mặt hàng.' },
       { el: '#cTable', title: 'Mỗi mặt hàng một dòng', text: 'Chỉ hiện thông tin chính. Bấm <b>Hiển thị tất cả</b> (góc trên) để xem thêm hàm lượng, kho, số lô. Ô <b>vàng</b> = sắp hết / cận hạn, ô <b>đỏ</b> = hết hàng / hết hạn. Nhấp đúp một dòng để sửa.' },
-      { el: '#tplBtn', title: 'File mẫu & nhập Excel', text: 'Tải file mẫu 10 cột, điền rồi bấm <b>Nhập Excel</b>. App cho xem trước từng dòng trước khi ghi.' },
+      { el: '#impBtn', title: 'Nhập Excel', text: 'Chọn file danh mục của khoa (.xlsx / .csv). App cho xem trước từng dòng trước khi ghi.' },
     ] });
 })(window.VM);
