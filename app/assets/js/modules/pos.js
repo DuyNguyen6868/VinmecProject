@@ -28,6 +28,8 @@
   }
   const cartIssue = () => !draft.items.length ? 'Giỏ hàng trống' : draft.items.map(lineIssue).find(Boolean) || null;
   const defUnit = p => p.units.find(x => x.name === p.defaultUnit) || p.units[0];
+  // ĐVT chọn được = ĐVT danh mục + ĐVT suy từ quy cách đóng gói trong tên (VD "Hộp 35viên" → Hộp = 35 viên), xem VM.store.unitsOf
+  const unitsOf = p => VM.store.unitsOf(p);
 
   // ---------- rendering ----------
   // Bố cục: trái = phân loại + ô tìm + danh sách hàng (luôn hiện) · phải = giỏ hàng + tổng tiền + thanh toán
@@ -136,8 +138,18 @@
     const el = $('#posRes'), si = $('#posSearch');
     if (!el || !si) return;
     const { qty, q } = voicePending || splitQty(si.value);
-    const list = ranked(q, q.trim() ? 40 : 200, voicePending ? '' : cat);
-    resList = list.map(p => ({ p, qty, u: (voicePending && voicePending.unit && p.units.find(x => VM.normalize(x.name) === voicePending.unit)) || defUnit(p) }));
+    // Ẩn danh mục hàng khi chưa gõ (01/12/2026, yêu cầu của khoa): ô tìm trống → không liệt kê hàng, không hiện thanh phân loại;
+    // gõ chữ / quét mã / nói tên thuốc thì mới hiện kết quả + thanh phân loại để lọc thêm
+    const idle = !q.trim() && !voicePending;
+    el.classList.toggle('idle', idle);
+    const cb = $('#catBar'); if (cb) cb.classList.toggle('hidden', idle);
+    if (idle) {
+      resList = []; hl = 0;
+      el.innerHTML = `<div class="pr-empty pr-idle">${icon('search', 'l')}<b>Gõ tên thuốc để tìm</b>Tên biệt dược, hoạt chất, mã hàng / SAP (không dấu cũng được), hoặc quét mã vạch.</div>`;
+      return;
+    }
+    const list = ranked(q, 40, voicePending ? '' : cat);
+    resList = list.map(p => ({ p, qty, u: (voicePending && voicePending.unit && unitsOf(p).find(x => VM.normalize(x.name) === voicePending.unit)) || defUnit(p) }));
     if (hl >= resList.length) hl = 0;
     el.innerHTML = resList.length ? resList.map(({ p, u }, i) => {
       const iss = VM.store.productIssue(p), ok = VM.store.sellable(p);
@@ -179,7 +191,7 @@
     const p = VM.store.product(pid);
     if (!p) return;
     if (!VM.store.sellable(p)) { VM.ui.toast(`${p.name}: ${VM.store.productIssue(p).text}`, 'bad'); return; }
-    const u = p.units.find(x => x.name === unitName) || defUnit(p);
+    const u = unitsOf(p).find(x => x.name === unitName) || defUnit(p);
     const ex = draft.items.find(i => i.productId === pid && i.unit === u.name);
     if (ex) ex.qty += qty;
     else draft.items.push({ key: VM.uid('c'), productId: p.id, code: p.code, sap: p.sap, name: p.name, lot: p.lot, store: p.store, unit: u.name, factor: u.factor, qty, price: u.price, listPrice: u.price });
@@ -194,13 +206,14 @@
     const el = $('#cartItems');
     $('#cartCount').textContent = draft.items.length;
     if (!draft.items.length) {
-      el.innerHTML = `<div class="cart-empty">${icon('cart', 'l')}<b>Chưa có mặt hàng</b>Chọn hàng ở danh sách bên trái hoặc quét mã vạch.</div>`;
+      el.innerHTML = `<div class="cart-empty">${icon('cart', 'l')}<b>Chưa có mặt hàng</b>Gõ tên thuốc ở ô Tìm kiếm rồi chọn, hoặc quét mã vạch.</div>`;
     } else {
       el.innerHTML = draft.items.map(it => {
         const p = it.special ? null : VM.store.product(it.productId);
         const iss = lineIssue(it);
         const more = it.special ? `Ngoài danh mục · người bán ${it.seller || '—'}` : !VM.store.TRACK_STOCK ? it.code : `${it.code} · Lô ${it.lot || '—'}${p ? ' · HSD ' + VM.fmtDate(p.expiry) + ' · tồn ' + VM.store.stockText(p) : ''}`;
-        const unitSel = p && p.units.length > 1 ? `<select class="unit-sel" data-unit="${it.key}" aria-label="Đơn vị tính">${p.units.map(u => `<option ${u.name === it.unit ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>` : `<span class="unit-txt">${esc(it.unit)}</span>`;
+        const us = p ? unitsOf(p) : [], bu = p ? VM.store.baseUnit(p) : null;
+        const unitSel = us.length > 1 ? `<select class="unit-sel" data-unit="${it.key}" aria-label="Đơn vị tính" title="Chọn ĐVT theo quy cách đóng gói">${us.slice().sort((a, b) => a.factor - b.factor).map(u => `<option value="${esc(u.name)}" ${u.name === it.unit ? 'selected' : ''}>${esc(VM.store.unitLabel(u, bu))}</option>`).join('')}</select>` : `<span class="unit-txt">${esc(it.unit)}</span>`;
         // Đơn giá lấy theo danh mục, không sửa tại quầy (đổi giá: Danh mục hàng → Sửa, có ghi nhật ký)
         return `<div class="crow ${iss ? 'bad' : ''}" data-key="${it.key}">
           <div class="cr-name" title="${esc(it.name)} – ${esc(more)}">
@@ -224,7 +237,11 @@
       i.onkeydown = e => { if (e.key === 'Enter') { i.blur(); $('#posSearch').focus(); } };
     });
     $$('[data-unit]', el).forEach(s => s.onchange = () => {
-      const it = find(s.dataset.unit), p = VM.store.product(it.productId), u = p.units.find(x => x.name === s.value);
+      const it = find(s.dataset.unit), p = VM.store.product(it.productId), u = p && unitsOf(p).find(x => x.name === s.value);
+      if (!u) return;
+      // Đã có dòng cùng mặt hàng + ĐVT mới → gộp số lượng vào dòng đó
+      const twin = draft.items.find(i => i !== it && i.productId === it.productId && i.unit === u.name);
+      if (twin) { twin.qty += it.qty; draft.items = draft.items.filter(i => i !== it); saveDraft(); renderCart(); return; }
       it.unit = u.name; it.factor = u.factor; it.price = u.price; it.listPrice = u.price; saveDraft(); renderCart();
     });
     $('#sumTotal').textContent = money(total());
@@ -474,7 +491,7 @@
   const NUMW = { mot: 1, hai: 2, ba: 3, bon: 4, tu: 4, nam: 5, lam: 5, sau: 6, bay: 7, tam: 8, chin: 9, muoi: 10, chuc: 10 };
   function parseVoice(text) {
     const tokens = text.toLowerCase().replace(/[,.!?]/g, ' ').split(/\s+/).filter(Boolean);
-    const units = new Set(S().products.flatMap(p => p.units.map(u => VM.normalize(u.name))));
+    const units = new Set(S().products.flatMap(p => unitsOf(p).map(u => VM.normalize(u.name))));
     let qty = 1, unit = '';
     const numOf = t => { const v = VM.normalize(t); return /^\d+$/.test(v) ? +v : NUMW[v]; };
     for (let i = 0; i < tokens.length - 1; i++) {
@@ -554,7 +571,7 @@
       title: 'Xác nhận mặt hàng nghe được', sub: `“${esc(text)}” – kiểm tra từng dòng trước khi thêm vào giỏ.`, ic: 'mic',
       body: `<div class="voice-rows">${rows.map((r, i) => r.matches.length ? `<div class="voice-row" data-r="${i}">
           <input type="checkbox" checked data-on aria-label="Chọn">
-          <div style="min-width:0"><select class="select" data-p>${r.matches.map(p => `<option value="${p.id}">${esc(p.name)} – ${money(((r.unit && p.units.find(u => VM.normalize(u.name) === r.unit)) || defUnit(p)).price)}</option>`).join('')}</select><div class="heard">Nghe: “${esc(r.q)}”</div></div>
+          <div style="min-width:0"><select class="select" data-p>${r.matches.map(p => `<option value="${p.id}">${esc(p.name)} – ${money(((r.unit && unitsOf(p).find(u => VM.normalize(u.name) === r.unit)) || defUnit(p)).price)}</option>`).join('')}</select><div class="heard">Nghe: “${esc(r.q)}”</div></div>
           <div class="stepper"><button type="button" data-d>${icon('minus', 's')}</button><input data-q inputmode="numeric" value="${r.qty}"><button type="button" data-i>${icon('plus', 's')}</button></div></div>`
         : `<div class="voice-row miss"><span>${icon('alert', 's')}</span><div>Không khớp mặt hàng nào với “${esc(r.q)}”</div><span></span></div>`).join('')}</div>`,
       foot: `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('plus', 's')} Thêm vào giỏ <span class="kbd">Enter</span></button>`,
@@ -570,7 +587,7 @@
           el.querySelectorAll('.voice-row[data-r]').forEach(row => {
             if (!row.querySelector('[data-on]').checked) return;
             const r = rows[+row.dataset.r], pid = row.querySelector('[data-p]').value, p = VM.store.product(pid);
-            const u = (r.unit && p.units.find(x => VM.normalize(x.name) === r.unit)) || defUnit(p);
+            const u = (r.unit && unitsOf(p).find(x => VM.normalize(x.name) === r.unit)) || defUnit(p);
             VM.ai.track('voice', r.matches[0].id === pid);
             addProduct(pid, u.name, Math.max(1, Math.floor(VM.parseNum(row.querySelector('[data-q]').value)))); n++;
           });
@@ -588,10 +605,10 @@
     keys: [['F2', 'Tìm hàng'], ['↑ ↓ Enter', 'Chọn hàng'], ['F3', 'Giọng nói'], ['Esc', 'Xóa ô tìm / nghe sai'], ['F4', 'Thanh toán QR'], ['F8', 'Tiền mặt'], ['F9', 'Đơn mới']],
     tour: () => [
       { el: '#posSearchBox', title: 'Tìm hoặc quét thuốc', text: 'Gõ 1–2 chữ tên thuốc, hoạt chất hoặc mã (không dấu cũng được), danh sách bên dưới lọc ngay. Gõ <b>“2 para”</b> để thêm kèm số lượng. Máy quét mã vạch / DataMatrix: quét thẳng vào ô này. Phím tắt <kbd>F2</kbd>.' },
-      { el: '#catBar .cat-tabs', title: 'Phân loại hàng', text: 'Bấm <b>Thuốc</b>, <b>TPCN</b>, <b>Vật tư</b> hoặc <b>Khác</b> để chỉ xem nhóm đó. Bấm lại (hoặc “Tất cả”) để bỏ lọc.' },
-      { el: '#posRes', title: 'Danh sách hàng', text: 'Bấm một dòng (hoặc <kbd>↑</kbd> <kbd>↓</kbd> rồi <kbd>Enter</kbd>) để thêm vào giỏ. Hàng bán nhiều đứng trước.' },
+      { el: '#catBar .cat-tabs', title: 'Phân loại hàng', text: 'Hiện khi đang tìm. Bấm <b>Thuốc</b>, <b>TPCN</b>, <b>Vật tư</b> hoặc <b>Khác</b> để chỉ xem nhóm đó trong kết quả. Bấm lại (hoặc “Tất cả”) để bỏ lọc.' },
+      { el: '#posRes', title: 'Danh sách hàng', text: 'Danh sách chỉ hiện khi đã gõ tìm kiếm. Bấm một dòng (hoặc <kbd>↑</kbd> <kbd>↓</kbd> rồi <kbd>Enter</kbd>) để thêm vào giỏ. Hàng bán nhiều đứng trước.' },
       { el: '#micBtn:not([disabled])', title: 'Nói tên thuốc', text: 'Bấm micro (hoặc <kbd>F3</kbd>) rồi đọc tên thuốc + số lượng + ĐVT, VD “Smecta ba gói”. Nói nhiều mặt hàng thì app hỏi xác nhận từng dòng. Nút <b>?</b> bên cạnh có đủ mẹo.' },
-      { el: '.cart', title: 'Giỏ hàng', text: 'Mỗi mặt hàng một dòng: đổi ĐVT, tăng/giảm số lượng ngay trên dòng. Đơn giá lấy theo Danh mục, không sửa tại quầy. Giỏ đang dở được giữ lại khi đổi ca.' },
+      { el: '.cart', title: 'Giỏ hàng', text: 'Mỗi mặt hàng một dòng: đổi ĐVT (thuốc có quy cách đóng gói trong tên, VD “Hộp 35 viên”, chọn được Hộp / Vỉ), tăng/giảm số lượng ngay trên dòng. Đơn giá lấy theo Danh mục, không sửa tại quầy. Giỏ đang dở được giữ lại khi đổi ca.' },
       { el: '.pay-btns', title: 'Thanh toán', text: '<kbd>F4</kbd> chuyển khoản QR · <kbd>F8</kbd> tiền mặt. Sau khi thanh toán có thể in phiếu.' },
       { el: '#detailBtn', title: 'Hiển thị tất cả', text: 'Mặc định chỉ hiện thông tin cần thiết. Bấm để xem thêm mã hàng, lô, HSD, tồn kho, mã đơn… bấm lại để thu gọn.' },
       { el: '#newOrderBtn', title: 'Đơn mới, báo cáo', text: '<kbd>F9</kbd> mở đơn mới.' + (canSpecial() ? ' “Thêm hàng mới” để bán mặt hàng chưa có trong danh mục.' : '') + ' “Báo cáo bán hàng” xuất Excel đơn bán theo ngày, tuần, tháng, khoảng thời gian hoặc tất cả.' },

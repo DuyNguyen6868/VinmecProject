@@ -437,6 +437,38 @@
   const storeName = code => (state.settings.stores.find(s => s.code === code) || {}).name || code;
   const product = id => state.products.find(p => p.id === id);
   const baseUnit = p => p.units.reduce((a, b) => (a.factor <= b.factor ? a : b), p.units[0]);
+
+  // ---------- ĐVT theo quy cách đóng gói (01/12/2026) ----------
+  // File danh mục của khoa chỉ có 1 ĐVT (viên / gói / ống…), quy cách nằm trong tên thuốc: "Hộp 35viên", "Hộp 50v", "H/20gói",
+  // "hộp 30 gói", "Hộp 3 vỉ x 10 viên". Đọc ra ĐVT lớn hơn (Vỉ / Hộp / Lọ / Chai / Túi) với hệ số so với ĐVT nhỏ nhất để chọn khi bán / vay.
+  // Chỉ tính lúc chạy, KHÔNG ghi vào danh mục (máy chủ vẫn giữ đúng ĐVT của file). ĐVT danh mục đã có (cùng tên / cùng hệ số) được ưu tiên.
+  const deacc = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+  const KIND_OF = { v: 'vien', vien: 'vien', 'vien nang': 'vien', 'vien nen': 'vien', 'vien sui': 'vien', 'vien bao phim': 'vien', 'vien dan': 'vien', vie: 'vien', tab: 'vien', goi: 'goi', ong: 'ong', mieng: 'mieng', 'mieng dan': 'mieng' };
+  const unitKind = name => KIND_OF[deacc(name)] || '';
+  const INNER = '(vien(?: nang| nen| sui)?|v|goi|ong|mieng)(?![a-z])';
+  const BOX = { hop: 'Hộp', h: 'Hộp', lo: 'Lọ', chai: 'Chai', tui: 'Túi', vi: 'Vỉ' };
+  const RE_2 = new RegExp('(?:^|[^a-z])(?:(hop|h|lo|chai|tui)\\s*[/:.]?\\s*)?(\\d{1,3})\\s*vi\\s*[x*×]\\s*(\\d{1,4})\\s*' + INNER);
+  const RE_1 = new RegExp('(?:^|[^a-z])(hop|h|lo|chai|tui|vi)\\s*[/:.]?\\s*(\\d{1,4})\\s*' + INNER);
+  function packSpec(name, kind) {
+    const s = deacc(name), out = [];
+    const ok = (inner, f) => KIND_OF[inner] === kind && f >= 2 && f <= 5000;
+    let m = s.match(RE_2);
+    if (m && ok(m[4], +m[2] * +m[3])) out.push({ name: 'Vỉ', factor: +m[3] }, { name: BOX[m[1] || 'hop'], factor: +m[2] * +m[3] });
+    else if ((m = s.match(RE_1)) && ok(m[3], +m[2])) out.push({ name: BOX[m[1]], factor: +m[2] });
+    return out.filter(u => u.factor >= 2);
+  }
+  // Mọi ĐVT chọn được của mặt hàng = ĐVT trong danh mục + ĐVT suy từ quy cách (pack: true), giá = giá ĐVT nhỏ nhất × hệ số
+  function unitsOf(p) {
+    if (!p || !Array.isArray(p.units) || !p.units.length) return (p && p.units) || [];
+    const base = baseUnit(p), kind = base.factor === 1 && unitKind(base.name);
+    if (!kind) return p.units;
+    const has = u => p.units.some(x => deacc(x.name) === deacc(u.name) || x.factor === u.factor);
+    const extra = packSpec(p.name, kind).filter(u => !has(u));
+    return extra.length ? p.units.concat(extra.map(u => ({ name: u.name, factor: u.factor, price: Math.round((+base.price || 0) * u.factor), pack: true }))) : p.units;
+  }
+  // Nhãn ĐVT kèm quy đổi: "Hộp (35 viên)"
+  const unitLabel = (u, base) => u.factor > 1 && base ? `${u.name} (${VM.num(u.factor)} ${String(base.name).toLowerCase()})` : u.name;
+
   function stockText(p) {
     const big = p.units.reduce((a, b) => (a.factor >= b.factor ? a : b), p.units[0]);
     const base = baseUnit(p);
@@ -542,7 +574,7 @@
 
   VM.store = {
     get state() { return state; }, save, replace, reload, onChange, log, currentUser, setUser, can, isAdmin, isHead, seedState,
-    orderCode, loanCode, storeName, product, baseUnit, stockText, productIssue, sellable, TRACK_STOCK, matchScan, productFreq, topProducts, peopleFreq,
+    orderCode, loanCode, storeName, product, baseUnit, unitsOf, unitLabel, packSpec, stockText, productIssue, sellable, TRACK_STOCK, matchScan, productFreq, topProducts, peopleFreq,
     loanStatus, loanRemaining, loanOverdue, overdueText, loanStores, LOAN_STORES, loanGroup, loanVouchers, voucherStatus, voucherOpen, calcInvoice,
     CATEGORIES, catOf, BANKS, DEFAULT_BANK, bankName, bankOwner, payMemo, INVOICE_STATUS, KEY, SCHEMA, get saveErr() { return saveErr; },
   };

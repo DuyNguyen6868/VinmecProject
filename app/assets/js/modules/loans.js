@@ -348,6 +348,11 @@
     const ex = findItem(pend);
     const base = c ? (c.unit ? { name: c.unit } : null) : p ? VM.store.baseUnit(p) : null;
     const big = p && !c ? p.units.filter(x => x.factor > 1).sort((a, b) => b.factor - a.factor)[0] : null;
+    // ĐVT nhập được: ĐVT nhỏ nhất + ĐVT lớn hơn theo danh mục / quy cách đóng gói trong tên (VD "Hộp 35viên").
+    // Sổ vay vẫn ghi theo ĐVT nhỏ nhất (file điều chuyển SAP không đổi): nhập 2 Hộp → ghi 70 viên.
+    const packs = !base ? [] : (c ? VM.store.unitsOf({ name: c.name, units: [{ name: c.unit, factor: 1, price: 0 }] }) : VM.store.unitsOf(p))
+      .filter(u => u.factor >= 1).sort((a, b) => a.factor - b.factor);
+    pend.base = base ? base.name : '';
     $('#nlScanBox').classList.add('hidden');
     const box = $('#nlQty');
     box.classList.remove('hidden');
@@ -358,7 +363,8 @@
       <div class="step-l">Số lượng vay <span class="req">*</span></div>
       <div class="qty-row">
         <div class="stepper big"><button type="button" id="lDec" aria-label="Giảm">${icon('minus', 's')}</button><input id="lQty" inputmode="numeric" value="1" aria-label="Số lượng"><button type="button" id="lInc" aria-label="Tăng">${icon('plus', 's')}</button></div>
-        ${base ? `<div class="unit-fix"><b>${esc(base.name)}</b><small>${c ? 'ĐVT theo danh mục vay' : 'ĐVT nhỏ nhất'}</small></div>` : `<div class="unit-free"><small>ĐVT</small>${VM.ui.unitPick('Viên', 'id="lUnitIn"')}</div>`}
+        ${base && packs.length > 1 ? `<div class="unit-fix unit-pack"><select class="select" id="lUnitSel" aria-label="Đơn vị tính">${packs.map(u => `<option value="${u.factor}">${esc(VM.store.unitLabel(u, base))}</option>`).join('')}</select><small id="lUnitEq">${c ? 'ĐVT theo danh mục vay' : 'ĐVT nhỏ nhất'} · sổ ghi theo ${esc(unitL(base.name))}</small></div>`
+          : base ? `<div class="unit-fix"><b>${esc(base.name)}</b><small>${c ? 'ĐVT theo danh mục vay' : 'ĐVT nhỏ nhất'}</small></div>` : `<div class="unit-free"><small>ĐVT</small>${VM.ui.unitPick('Viên', 'id="lUnitIn"')}</div>`}
       </div>
       <div class="lot-row">
         <div class="field"><label for="lLot">Số lô (LOT)</label><input class="input mono" id="lLot" autocomplete="off" value="${esc(pend.lot)}" placeholder="In trên hộp"></div>
@@ -370,7 +376,15 @@
         <button type="button" class="btn ghost" id="nqCancel">Bỏ thuốc này <kbd class="hide-m">Esc</kbd></button>
         <button type="button" class="btn primary lg" id="nqOk">${icon('plus', 's')} Thêm vào mã vay <kbd class="hide-m">Enter</kbd></button>
       </div>`;
-    const qty = $('#lQty'), step = d => { qty.value = Math.max(1, Math.floor(VM.parseNum(qty.value) || 0) + d); };
+    const qty = $('#lQty'), step = d => { qty.value = Math.max(1, Math.floor(VM.parseNum(qty.value) || 0) + d); eq(); };
+    // Đang chọn ĐVT lớn (Hộp / Vỉ…) → hiện quy đổi "= 70 viên" ngay dưới ô
+    const eq = () => {
+      const sel = $('#lUnitSel'), e = $('#lUnitEq'); if (!sel || !e) return;
+      const f = +sel.value || 1, n = Math.floor(VM.parseNum(qty.value) || 0);
+      e.textContent = f > 1 ? `= ${num(n * f)} ${unitL(pend.base)} (sổ ghi theo ${unitL(pend.base)})` : `${pend.c ? 'ĐVT theo danh mục vay' : 'ĐVT nhỏ nhất'} · sổ ghi theo ${unitL(pend.base)}`;
+    };
+    qty.addEventListener('input', eq);
+    if ($('#lUnitSel')) $('#lUnitSel').onchange = () => { eq(); qty.focus(); qty.select(); };
     $('#lInc').onclick = () => step(1); $('#lDec').onclick = () => step(-1);
     qty.onfocus = () => qty.select();
     qty.onkeydown = e => {
@@ -417,7 +431,10 @@
     if (expV && !exp) { $('#lExp').focus(); return err('Hạn dùng chưa đọc được – gõ DDMMYY (VD 221126) hoặc dd/mm/yyyy'); }
     if (lotV !== (pend.lot || '') || exp !== (pend.expiry || '')) pend.lotSrc = 'manual';
     pend.lot = lotV; pend.expiry = exp;
-    addItem(pend, n);
+    const f = $('#lUnitSel') ? (+$('#lUnitSel').value || 1) : 1;
+    if (n * f > 99999) { $('#lQty').focus(); return err('Số lượng quá lớn'); }
+    addItem(pend, n * f);
+    if (f > 1) VM.ui.toast(`${pend.name}: ${num(n)} ${unitL($('#lUnitSel').selectedOptions[0].textContent.replace(/\s*\(.*$/, ''))} = ${num(n * f)} ${unitL(pend.base)}`);
     closeQty();
     return true;
   }

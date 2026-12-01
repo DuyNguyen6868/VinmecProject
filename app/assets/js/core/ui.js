@@ -93,8 +93,9 @@
     const tb = $('#topbar'), h = $('#pageTitle');
     if (!tb || !h) return;
     $$('#topActions .btn').forEach(b => { const l = b.querySelector('.label'); if (!b.title && l) b.title = l.textContent.trim(); });
-    tb.classList.remove('fit1', 'fit2', 'fit3', 'fit4');
-    for (const c of ['fit1', 'fit2', 'fit3', 'fit4']) { if (h.scrollWidth <= h.clientWidth + 1 && h.scrollHeight <= h.clientHeight + 1) break; tb.classList.add(c); }
+    tb.classList.remove('fit1', 'fit2', 'fit3', 'fit4', 'fit5');
+    // fit5: vẫn bị cắt (VD Sổ vay trên điện thoại có 4 nút + 2 nút phụ, tiêu đề chỉ còn ~50px → "Sổ vay…") → các nút xuống hàng riêng
+    for (const c of ['fit1', 'fit2', 'fit3', 'fit4', 'fit5']) { if (h.scrollWidth <= h.clientWidth + 1 && h.scrollHeight <= h.clientHeight + 1) break; tb.classList.add(c); }
   }
   function setCur(open) {
     $('#app').classList.toggle('cur-open', open);
