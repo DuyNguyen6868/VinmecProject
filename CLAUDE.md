@@ -601,6 +601,12 @@ Mức cảnh báo của `backup.status()`:
 
 ## 8. Nhật ký thay đổi
 
+### 01/12/2026 – Tạo tài khoản Quản trị; ẩn mục Phân quyền với tài khoản khác (nhánh `Duy`)
+
+- Hệ thống thật (Neon) trước đó chỉ có `tk01` (Trưởng khoa) và `ds01` (Dược sĩ). Đã tạo `qt01` ("Quản trị hệ thống", vai trò `admin`, cơ sở OCP2, kho Y001) bằng `node tools/users.mjs add`, với mật khẩu tạm bắt buộc đổi ở lần đăng nhập đầu. Mật khẩu không ghi vào repo.
+- `admin.js`: `permsOk()` = người đang đăng nhập có `admin`. Nếu không phải Quản trị thì không vẽ thanh tab Tài khoản/Phân quyền, `subs` trả về rỗng (mục "Phân quyền" biến mất khỏi menu), và `#/admin/perms` tự chuyển về `#/admin`. Trưởng khoa vẫn quản lý tài khoản ở tab Tài khoản. Máy chủ vẫn chặn sửa phân quyền (`api/admin` action `perms`) như cũ.
+- Kiểm tra (dev.mjs + SQLite tạm): với Trưởng khoa, `#/admin/perms` chuyển về `#/admin`, không có tab và không có mục con. Với Quản trị, thấy tab, bảng có 22 ô đánh dấu đều sửa được, có nút Lưu và mục con "Phân quyền".
+
 ### 01/12/2026 – Bảng Phân quyền không còn "trống" khi xem bằng tài khoản không phải Quản trị (nhánh `Duy`)
 
 - Trưởng khoa / Dược sĩ chỉ xem được bảng Phân quyền: các ô đánh dấu bị khóa, và quy tắc chung `.t input[type=checkbox]:disabled{opacity:.3}` (làm cho ô chọn ở Sổ vay) làm cả ô đã tick mờ 30% → trông như bảng trống. Chế độ chỉ đọc giờ hiện ✓ (có quyền) / — (không có) như cột Quản trị, dòng dưới tiêu đề ghi rõ cách đọc. Quản trị vẫn sửa bằng ô đánh dấu như cũ.

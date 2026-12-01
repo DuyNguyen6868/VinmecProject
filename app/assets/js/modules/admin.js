@@ -26,12 +26,16 @@
     return r.data;
   }
 
+  // Mục Phân quyền chỉ hiện với tài khoản Quản trị (01/12/2026, yêu cầu của khoa); Trưởng khoa vẫn quản lý tài khoản ở tab Tài khoản.
+  // Máy chủ vẫn chặn sửa phân quyền của người không phải Quản trị (api/admin action 'perms').
+  const permsOk = () => !!(VM.store.currentUser() || {}).admin;
   function render(view, top, arg) {
-    tab = arg === 'perms' ? 'perms' : 'users';
+    tab = arg === 'perms' && permsOk() ? 'perms' : 'users';
+    if (arg === 'perms' && tab !== 'perms') { VM.ui.go('admin'); return; }
     top.innerHTML = `<button class="btn primary" id="adAdd">${icon('plus', 's')}<span class="label">Thêm tài khoản</span></button>`;
     view.innerHTML = `<div class="ad-wrap">
       <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:14px">
-        <div class="seg" id="adTab"><button data-t="users">${icon('user', 's')}Tài khoản</button><button data-t="perms">${icon('shield', 's')}Phân quyền</button></div>
+        ${permsOk() ? `<div class="seg" id="adTab"><button data-t="users">${icon('user', 's')}Tài khoản</button><button data-t="perms">${icon('shield', 's')}Phân quyền</button></div>` : ''}
         <div class="muted small" id="adFac"></div>
       </div>
       <div id="adBody"><div class="card"><div class="card-body muted">Đang tải…</div></div></div></div>`;
@@ -41,7 +45,7 @@
       if (!data) return;
       const u = VM.store.currentUser() || {};
       $('#adFac').textContent = `${u.facilityName || u.facility || ''} · ${data.users.length} tài khoản`;
-      if (tab === 'users') drawUsers(view); else drawPerms(view);
+      if (tab === 'perms' && permsOk()) drawPerms(view); else drawUsers(view);
     };
     view.querySelectorAll('#adTab button').forEach(b => b.onclick = () => { tab = b.dataset.t; VM.ui.go('admin' + (tab === 'perms' ? '/perms' : '')); });
     $('#adAdd').onclick = () => openUser(null, () => paint());
@@ -216,6 +220,6 @@
 
   VM.ui.register({
     id: 'admin', title: 'Quản trị', group: 'system', icon: 'user', perm: 'users', render,
-    subs: () => [{ arg: 'perms', label: 'Phân quyền' }],
+    subs: () => permsOk() ? [{ arg: 'perms', label: 'Phân quyền' }] : [],
   });
 })(window.VM);
