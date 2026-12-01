@@ -452,7 +452,9 @@ table.t{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
 .lg-code::placeholder{letter-spacing:.04em;font-weight:500;text-transform:none}
 .pw-wrap{position:relative}
 .pw-wrap .input{padding-right:48px}
-.pw-eye{position:absolute;right:4px;top:50%;transform:translateY(-50%)}
+/* Canh giữa bằng top/bottom + margin auto, KHÔNG dùng transform: .btn:active{transform:translateY(1px)} ghi đè translateY(-50%)
+   → nút tụt xuống nửa chiều cao lúc nhấn chuột, nhả chuột rơi vào ô nhập nên "click" không tới nút (lỗi nút hiện mật khẩu 01/12/2026) */
+.pw-eye{position:absolute;right:4px;top:0;bottom:0;margin:auto 0}
 .lg-caps{display:inline-flex;align-items:center;gap:6px;color:var(--warning)!important}
 .lg-caps[hidden]{display:none}
 .lg-wait{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:15px;padding:40px 0;justify-content:center}
@@ -1616,22 +1618,22 @@ table.ct{table-layout:fixed;min-width:0}
 @media (max-width:767px){ .app.no-cur .curtain{display:none} .app.no-cur .topbar{padding-left:16px} }
 
 /* ---------- Quản trị: tài khoản + phân quyền (23/11/2026) ---------- */
-.ad-t td{vertical-align:middle}
-.ad-t tr.ad-off td{opacity:.6}
-.ad-acts{white-space:nowrap;text-align:right}
-.ad-acts .btn+.btn{margin-left:4px}
-.ad-perm th.ad-c,.ad-perm td.ad-c{width:110px;text-align:center;vertical-align:middle}
-.ad-perm tr.ad-g td{background:var(--surface-2,#f4f6f8);font-weight:700;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
-.ad-ck{display:inline-flex;align-items:center;justify-content:center;width:var(--tap);height:var(--tap);cursor:pointer}
-.ad-ck input{width:20px;height:20px;accent-color:var(--ac,var(--primary))}
-.ad-ck input:disabled{cursor:not-allowed}
-.ad-all{display:inline-flex;color:var(--success)}
-.ad-no{display:inline-flex;color:var(--faint);font-weight:700}
-.ad-wrap .card-h .sub svg.i{vertical-align:-2px;color:var(--success)}
-.ad-perm-f{gap:8px;padding:12px 16px;border-top:1px solid var(--line);flex-wrap:wrap;align-items:center}
-.ad-perm-f #apMsg{color:var(--warning);display:inline-flex;gap:6px;align-items:center}
-.ad-pw b.ad-pw-v{font-size:22px;letter-spacing:.08em;color:var(--primary-700)}
+.qt-t td{vertical-align:middle}
+.qt-t tr.qt-off td{opacity:.6}
+.qt-acts{white-space:nowrap;text-align:right}
+.qt-acts .btn+.btn{margin-left:4px}
+.qt-perm th.qt-c,.qt-perm td.qt-c{width:110px;text-align:center;vertical-align:middle}
+.qt-perm tr.qt-g td{background:var(--surface-2,#f4f6f8);font-weight:700;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.qt-ck{display:inline-flex;align-items:center;justify-content:center;width:var(--tap);height:var(--tap);cursor:pointer}
+.qt-ck input{width:20px;height:20px;accent-color:var(--ac,var(--primary))}
+.qt-ck input:disabled{cursor:not-allowed}
+.qt-all{display:inline-flex;color:var(--success)}
+.qt-no{display:inline-flex;color:var(--faint);font-weight:700}
+.qt-wrap .card-h .sub svg.i{vertical-align:-2px;color:var(--success)}
+.qt-perm-f{gap:8px;padding:12px 16px;border-top:1px solid var(--line);flex-wrap:wrap;align-items:center}
+.qt-perm-f #apMsg{color:var(--warning);display:inline-flex;gap:6px;align-items:center}
+.qt-pw b.qt-pw-v{font-size:22px;letter-spacing:.08em;color:var(--primary-700)}
 @media (max-width:767px){
-  .ad-acts .btn .label{display:none}
-  .ad-perm th.ad-c,.ad-perm td.ad-c{width:64px}
+  .qt-acts .btn .label{display:none}
+  .qt-perm th.qt-c,.qt-perm td.qt-c{width:64px}
 }

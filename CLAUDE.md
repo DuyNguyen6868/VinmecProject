@@ -601,6 +601,13 @@ Mức cảnh báo của `backup.status()`:
 
 ## 8. Nhật ký thay đổi
 
+### 01/12/2026 – Màn Quản trị bị trình chặn quảng cáo ẩn; sửa nút hiện mật khẩu (nhánh `Duy`)
+
+- **Màn Quản trị trống trên trình duyệt của người dùng nhưng hiện đủ ở trình duyệt sạch.** Nguyên nhân thật: mọi lớp / id của admin.js bắt đầu bằng `ad-` / `ad…` (`ad-wrap`, `ad-perm`, `ad-c`, `adBody`…), nên bộ lọc chung của uBlock / AdBlock / AdGuard coi là quảng cáo và ẩn cả khối. Đã đổi hết sang tiền tố `qt-` / `qt…` (admin.js + app.css). Kiểm tra lại với luật giả lập trình chặn quảng cáo `[class^="ad-"],[id^="ad"]{display:none}`: tab Tài khoản và Phân quyền vẫn hiện đủ.
+- **Quy ước mới:** không đặt lớp / id bắt đầu bằng `ad-`, `ads`, `banner`, `sponsor`, `promo`… (dễ bị trình chặn quảng cáo ẩn).
+- **Nút "Hiện mật khẩu" (con mắt) không ăn.** `.btn:active{transform:translateY(1px)}` ghi đè `transform:translateY(-50%)` của `.pw-eye`, nên lúc nhấn chuột nút tụt xuống nửa chiều cao, nhả chuột rơi vào ô nhập và sự kiện click không tới nút. Giờ `.pw-eye` canh giữa bằng `top:0;bottom:0;margin:auto 0`, không dùng transform. Đã kiểm tra bằng click chuột thật: password → text → password.
+- Hai sửa đổi ở mục ngay dưới (bỏ `VM.ui.go` trong render, bắt lỗi trong `route()`) vẫn giữ vì có ích, nhưng không phải nguyên nhân của màn trống.
+
 ### 01/12/2026 – Sửa màn Quản trị trống trơn (nhánh `Duy`)
 
 - Quản trị báo mở Khác → Quản trị → Phân quyền thì màn trống: tiêu đề "Quản trị", mục con "Phân quyền" vẫn sáng nhưng không có nội dung. Nguyên nhân: `render` của admin.js gọi `VM.ui.go('admin')` khi chưa có quyền xem Phân quyền rồi `return`, và trông vào `hashchange` để vẽ lại. Nếu lúc đó sự kiện bị bỏ qua (handler trong app.js bỏ qua khi `skipHash` / chưa có `currentUser`) thì `#view` còn trống. Không tái hiện được bằng các luồng thường trên máy, nhưng đây là đường duy nhất để lại đúng trạng thái đó.

@@ -36,24 +36,24 @@
     // Không được xem Phân quyền: vẽ luôn tab Tài khoản tại chỗ và chỉ sửa địa chỉ. Trước đây chuyển trang bằng VM.ui.go rồi chờ
     // hashchange vẽ lại – có lúc sự kiện đó bị bỏ qua nên màn trống trơn (Quản trị báo 01/12/2026).
     if (arg === 'perms' && tab !== 'perms') { try { history.replaceState(null, '', location.pathname + location.search + '#/admin'); } catch (_) { } }
-    top.innerHTML = `<button class="btn primary" id="adAdd">${icon('plus', 's')}<span class="label">Thêm tài khoản</span></button>`;
-    view.innerHTML = `<div class="ad-wrap">
+    top.innerHTML = `<button class="btn primary" id="qtAdd">${icon('plus', 's')}<span class="label">Thêm tài khoản</span></button>`;
+    view.innerHTML = `<div class="qt-wrap">
       <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:14px">
-        ${permsOk() ? `<div class="seg" id="adTab"><button data-t="users">${icon('user', 's')}Tài khoản</button><button data-t="perms">${icon('shield', 's')}Phân quyền</button></div>` : ''}
-        <div class="muted small" id="adFac"></div>
+        ${permsOk() ? `<div class="seg" id="qtTab"><button data-t="users">${icon('user', 's')}Tài khoản</button><button data-t="perms">${icon('shield', 's')}Phân quyền</button></div>` : ''}
+        <div class="muted small" id="qtFac"></div>
       </div>
-      <div id="adBody"><div class="card"><div class="card-body muted">Đang tải…</div></div></div></div>`;
+      <div id="qtBody"><div class="card"><div class="card-body muted">Đang tải…</div></div></div></div>`;
     const paint = () => {
-      view.querySelectorAll('#adTab button').forEach(b => b.classList.toggle('active', b.dataset.t === tab));
-      $('#adAdd').classList.toggle('hidden', tab !== 'users');
+      view.querySelectorAll('#qtTab button').forEach(b => b.classList.toggle('active', b.dataset.t === tab));
+      $('#qtAdd').classList.toggle('hidden', tab !== 'users');
       if (!data) return;
       const u = VM.store.currentUser() || {};
-      $('#adFac').textContent = `${u.facilityName || u.facility || ''} · ${data.users.length} tài khoản`;
+      $('#qtFac').textContent = `${u.facilityName || u.facility || ''} · ${data.users.length} tài khoản`;
       if (tab === 'perms' && permsOk()) drawPerms(view); else drawUsers(view);
     };
-    view.querySelectorAll('#adTab button').forEach(b => b.onclick = () => { tab = b.dataset.t; VM.ui.go('admin' + (tab === 'perms' ? '/perms' : '')); });
-    $('#adAdd').onclick = () => openUser(null, () => paint());
-    load().then(paint).catch(e => { $('#adBody').innerHTML = `<div class="alert bad">${icon('alert', 's')}<span>${esc(e.message)}</span></div>`; });
+    view.querySelectorAll('#qtTab button').forEach(b => b.onclick = () => { tab = b.dataset.t; VM.ui.go('admin' + (tab === 'perms' ? '/perms' : '')); });
+    $('#qtAdd').onclick = () => openUser(null, () => paint());
+    load().then(paint).catch(e => { $('#qtBody').innerHTML = `<div class="alert bad">${icon('alert', 's')}<span>${esc(e.message)}</span></div>`; });
     paint();
   }
 
@@ -61,26 +61,26 @@
   function drawUsers(view) {
     const nq = VM.normalize(q);
     const list = data.users.filter(u => !nq || VM.normalize(`${u.username} ${u.name} ${u.title} ${roleLabel(u.role)}`).includes(nq));
-    $('#adBody').innerHTML = `<div class="card">
+    $('#qtBody').innerHTML = `<div class="card">
       <div class="card-h"><div style="flex:1"><h3>Tài khoản ở cơ sở này</h3><div class="sub">Mật khẩu tạm chỉ hiện một lần – đưa trực tiếp cho người dùng, lần đăng nhập đầu app bắt đổi.</div></div>
-        <input class="input" id="adQ" placeholder="Tìm kiếm" value="${esc(q)}" style="max-width:220px" autocomplete="off"></div>
-      <div class="table-wrap"><table class="t ad-t"><thead><tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th class="hide-m">Kho</th><th>Trạng thái</th><th class="hide-m">Đăng nhập gần nhất</th><th></th></tr></thead>
+        <input class="input" id="qtQ" placeholder="Tìm kiếm" value="${esc(q)}" style="max-width:220px" autocomplete="off"></div>
+      <div class="table-wrap"><table class="t qt-t"><thead><tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th class="hide-m">Kho</th><th>Trạng thái</th><th class="hide-m">Đăng nhập gần nhất</th><th></th></tr></thead>
       <tbody>${list.map(u => {
         const [tone, st, ic] = stateOf(u), me = u.id === data.me.id, touch = canTouch(u);
-        return `<tr data-id="${esc(u.id)}" class="${u.active ? '' : 'ad-off'}">
+        return `<tr data-id="${esc(u.id)}" class="${u.active ? '' : 'qt-off'}">
           <td class="mono"><b>${esc(u.username)}</b>${me ? ' <span class="tag">bạn</span>' : ''}</td>
           <td><b>${esc(u.name)}</b><div class="muted small">${esc(u.title || '')}</div></td>
           <td>${VM.ui.pill(ROLE_PILL[u.role] || '', roleLabel(u.role), u.role === 'admin' ? 'shield' : 'user')}</td>
           <td class="mono hide-m">${esc(u.store)}</td>
           <td>${VM.ui.pill(tone, st, ic)}</td>
           <td class="hide-m small">${u.lastLoginAt ? esc(VM.fmtDT(u.lastLoginAt)) : '<span class="muted">chưa</span>'}</td>
-          <td class="ad-acts">${touch ? `<button class="btn ghost sm" data-a="edit" title="Sửa">${icon('edit', 's')}<span class="label">Sửa</span></button>
+          <td class="qt-acts">${touch ? `<button class="btn ghost sm" data-a="edit" title="Sửa">${icon('edit', 's')}<span class="label">Sửa</span></button>
             ${me ? '' : `<button class="btn ghost sm" data-a="reset" title="Cấp mật khẩu tạm mới">${icon('refresh', 's')}<span class="label">Đặt lại MK</span></button>
             <button class="btn ghost sm ${u.active ? 'danger' : ''}" data-a="active">${icon(u.active ? 'x' : 'check', 's')}<span class="label">${u.active ? 'Khóa' : 'Mở khóa'}</span></button>`}` : '<span class="muted small">Chỉ Quản trị sửa</span>'}</td></tr>`;
       }).join('') || `<tr><td colspan="7" class="muted">Không có tài khoản khớp “${esc(q)}”.</td></tr>`}</tbody></table></div></div>`;
-    const qi = $('#adQ');
-    qi.oninput = VM.debounce(() => { q = qi.value; drawUsers(view); const n = $('#adQ'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 150);
-    $('#adBody').querySelectorAll('tr[data-id]').forEach(tr => {
+    const qi = $('#qtQ');
+    qi.oninput = VM.debounce(() => { q = qi.value; drawUsers(view); const n = $('#qtQ'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 150);
+    $('#qtBody').querySelectorAll('tr[data-id]').forEach(tr => {
       const u = data.users.find(x => x.id === tr.dataset.id);
       tr.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
         if (b.dataset.a === 'edit') openUser(u, () => drawUsers(view));
@@ -143,8 +143,8 @@
     const fac = (VM.store.currentUser() || {}).facility || '';
     VM.ui.modal({
       title, sub: 'Mật khẩu tạm chỉ hiện MỘT lần – ghi lại trước khi đóng', ic: 'shield', dismissable: false,
-      body: `<div class="kv ad-pw"><div><span>Mã cơ sở</span><b class="mono">${esc(fac)}</b></div><div><span>Tên đăng nhập</span><b class="mono">${esc(u.username)}</b></div>
-        <div><span>Mật khẩu tạm</span><b class="mono ad-pw-v">${esc(pw)}</b></div></div>
+      body: `<div class="kv qt-pw"><div><span>Mã cơ sở</span><b class="mono">${esc(fac)}</b></div><div><span>Tên đăng nhập</span><b class="mono">${esc(u.username)}</b></div>
+        <div><span>Mật khẩu tạm</span><b class="mono qt-pw-v">${esc(pw)}</b></div></div>
         <div class="alert warn" style="margin-top:12px">${icon('alert', 's')}<span>Đưa <b>trực tiếp</b> cho người dùng (không gửi qua nhóm chat). Lần đăng nhập đầu app bắt đổi mật khẩu.</span></div>`,
       foot: `<button class="btn" data-copy>${icon('copy', 's')} Chép mật khẩu</button><button class="btn primary" data-x>Đã ghi lại, đóng</button>`,
       onMount(el, close) {
@@ -176,15 +176,15 @@
     const groups = [...new Set(data.features.map(f => f.group))];
     // Chỉ đọc (Trưởng khoa / Dược sĩ): hiện ✓ / — rõ ràng thay vì ô đánh dấu bị khóa (ô disabled mờ 30% trông như bảng trống – 01/12/2026)
     const box = (r, f) => !edit
-      ? (draft[r].includes(f.id) ? `<span class="ad-all" title="${esc(roleLabel(r))} có quyền này" aria-label="${esc(roleLabel(r) + ': ' + f.label + ' – có')}">${icon('check', 's')}</span>` : `<span class="ad-no" title="${esc(roleLabel(r))} không có quyền này" aria-label="${esc(roleLabel(r) + ': ' + f.label + ' – không')}">—</span>`)
-      : `<label class="ad-ck"><input type="checkbox" data-r="${r}" data-f="${f.id}" ${draft[r].includes(f.id) ? 'checked' : ''} aria-label="${esc(roleLabel(r) + ': ' + f.label)}"></label>`;
-    $('#adBody').innerHTML = `<div class="card">
+      ? (draft[r].includes(f.id) ? `<span class="qt-all" title="${esc(roleLabel(r))} có quyền này" aria-label="${esc(roleLabel(r) + ': ' + f.label + ' – có')}">${icon('check', 's')}</span>` : `<span class="qt-no" title="${esc(roleLabel(r))} không có quyền này" aria-label="${esc(roleLabel(r) + ': ' + f.label + ' – không')}">—</span>`)
+      : `<label class="qt-ck"><input type="checkbox" data-r="${r}" data-f="${f.id}" ${draft[r].includes(f.id) ? 'checked' : ''} aria-label="${esc(roleLabel(r) + ': ' + f.label)}"></label>`;
+    $('#qtBody').innerHTML = `<div class="card">
       <div class="card-h"><div style="flex:1"><h3>Phân quyền theo chức năng</h3><div class="sub">${edit ? 'Bật / tắt từng chức năng cho Trưởng khoa và Dược sĩ của cơ sở này. Quản trị luôn đủ quyền.' : `Đang xem (chỉ đọc): ${icon('check', 's')} = có quyền, — = không có. Chỉ tài khoản Quản trị được sửa bảng này.`} Thay đổi áp dụng khi người dùng tải lại trang (F5) hoặc vào ca sau.</div></div></div>
-      <div class="table-wrap"><table class="t ad-perm"><thead><tr><th>Chức năng</th><th class="ad-c">${esc(roleLabel('admin'))}</th><th class="ad-c">${esc(roleLabel('head'))}</th><th class="ad-c">${esc(roleLabel('pharmacist'))}</th></tr></thead>
-      <tbody>${groups.map(g => `<tr class="ad-g"><td colspan="4">${esc(g)}</td></tr>` + data.features.filter(f => f.group === g).map(f => `<tr>
+      <div class="table-wrap"><table class="t qt-perm"><thead><tr><th>Chức năng</th><th class="qt-c">${esc(roleLabel('admin'))}</th><th class="qt-c">${esc(roleLabel('head'))}</th><th class="qt-c">${esc(roleLabel('pharmacist'))}</th></tr></thead>
+      <tbody>${groups.map(g => `<tr class="qt-g"><td colspan="4">${esc(g)}</td></tr>` + data.features.filter(f => f.group === g).map(f => `<tr>
         <td><b>${esc(f.label)}</b><div class="muted small">${esc(f.desc)}</div></td>
-        <td class="ad-c"><span class="ad-all" title="Quản trị luôn có">${icon('check', 's')}</span></td><td class="ad-c">${box('head', f)}</td><td class="ad-c">${box('pharmacist', f)}</td></tr>`).join('')).join('')}</tbody></table></div>
-      ${edit ? `<div class="row ad-perm-f"><span class="muted small" id="apMsg"></span><span style="flex:1"></span><button class="btn ghost" id="apDef">${icon('undo', 's')} Về mặc định</button><button class="btn primary" id="apSave" disabled>${icon('check', 's')} Lưu phân quyền</button></div>` : ''}</div>`;
+        <td class="qt-c"><span class="qt-all" title="Quản trị luôn có">${icon('check', 's')}</span></td><td class="qt-c">${box('head', f)}</td><td class="qt-c">${box('pharmacist', f)}</td></tr>`).join('')).join('')}</tbody></table></div>
+      ${edit ? `<div class="row qt-perm-f"><span class="muted small" id="apMsg"></span><span style="flex:1"></span><button class="btn ghost" id="apDef">${icon('undo', 's')} Về mặc định</button><button class="btn primary" id="apSave" disabled>${icon('check', 's')} Lưu phân quyền</button></div>` : ''}</div>`;
     if (!edit) return;
     const same = () => ['head', 'pharmacist'].every(r => draft[r].length === data.perms[r].length && draft[r].every(f => data.perms[r].includes(f)));
     const sync = () => {
@@ -194,7 +194,7 @@
       if (!draft.head.includes('users')) warn.push('chỉ Quản trị còn quản lý được tài khoản');
       $('#apMsg').innerHTML = warn.length ? `${icon('alert', 's')} ${esc(warn.join(' · '))}` : (same() ? '' : 'Chưa lưu');
     };
-    $('#adBody').querySelectorAll('input[data-r]').forEach(c => c.onchange = () => {
+    $('#qtBody').querySelectorAll('input[data-r]').forEach(c => c.onchange = () => {
       const l = draft[c.dataset.r]; const i = l.indexOf(c.dataset.f);
       if (c.checked && i < 0) l.push(c.dataset.f); if (!c.checked && i >= 0) l.splice(i, 1);
       // Sửa danh mục chung cần xem được danh mục
@@ -205,7 +205,7 @@
     $('#apDef').onclick = () => {
       const D = { head: ['pos', 'loans', 'invoices', 'catalog', 'catalog_edit', 'dashboard', 'cancel_any', 'bank', 'settings', 'backup', 'users'], pharmacist: ['pos', 'loans', 'invoices', 'catalog', 'dashboard', 'backup'] };
       ['head', 'pharmacist'].forEach(r => { draft[r] = D[r].slice(); });
-      $('#adBody').querySelectorAll('input[data-r]').forEach(c => { c.checked = draft[c.dataset.r].includes(c.dataset.f); });
+      $('#qtBody').querySelectorAll('input[data-r]').forEach(c => { c.checked = draft[c.dataset.r].includes(c.dataset.f); });
       sync();
     };
     $('#apSave').onclick = async () => {
