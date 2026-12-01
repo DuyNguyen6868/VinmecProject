@@ -601,6 +601,13 @@ Mức cảnh báo của `backup.status()`:
 
 ## 8. Nhật ký thay đổi
 
+### 01/12/2026 – Sửa màn Quản trị trống trơn (nhánh `Duy`)
+
+- Quản trị báo mở Khác → Quản trị → Phân quyền thì màn trống: tiêu đề "Quản trị", mục con "Phân quyền" vẫn sáng nhưng không có nội dung. Nguyên nhân: `render` của admin.js gọi `VM.ui.go('admin')` khi chưa có quyền xem Phân quyền rồi `return`, và trông vào `hashchange` để vẽ lại. Nếu lúc đó sự kiện bị bỏ qua (handler trong app.js bỏ qua khi `skipHash` / chưa có `currentUser`) thì `#view` còn trống. Không tái hiện được bằng các luồng thường trên máy, nhưng đây là đường duy nhất để lại đúng trạng thái đó.
+- admin.js: không chuyển trang nữa. Vẽ luôn tab Tài khoản tại chỗ và chỉ sửa địa chỉ bằng `history.replaceState`. Bỏ `data` cũ khi người đăng nhập đã đổi (đăng nhập người khác mà không F5).
+- ui.js `route()`: bắt lỗi khi module vẽ màn. Có lỗi thì hiện thẻ "Không hiển thị được màn …" kèm thông báo lỗi thay vì để trống; lỗi vẫn ghi ra console.
+- Kiểm tra (dev.mjs + SQLite tạm): Quản trị mới (đăng nhập + đổi mật khẩu tạm qua giao diện) vào Phân quyền thấy đủ 22 ô, cả khi F5 tại `#/admin/perms`. Giả lập mất quyền: hiện bảng Tài khoản ngay, địa chỉ `#/admin`. Giả lập module ném lỗi: hiện thẻ báo lỗi.
+
 ### 01/12/2026 – Tạo tài khoản Quản trị; ẩn mục Phân quyền với tài khoản khác (nhánh `Duy`)
 
 - Hệ thống thật (Neon) trước đó chỉ có `tk01` (Trưởng khoa) và `ds01` (Dược sĩ). Đã tạo `qt01` ("Quản trị hệ thống", vai trò `admin`, cơ sở OCP2, kho Y001) bằng `node tools/users.mjs add`, với mật khẩu tạm bắt buộc đổi ở lần đăng nhập đầu. Mật khẩu không ghi vào repo.

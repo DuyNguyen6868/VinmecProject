@@ -195,7 +195,12 @@
       fitTop(); renderNav(); window.scrollTo(0, 0); $('#tourBtn').classList.add('hidden');
       return;
     }
-    cleanup = m.render(view, $('#topActions'), currentArg);
+    // Màn bị lỗi khi vẽ: báo rõ trên màn hình thay vì để trống (01/12/2026)
+    try { cleanup = m.render(view, $('#topActions'), currentArg); }
+    catch (e) {
+      console.error(e);
+      view.innerHTML = `<div class="card"><div class="card-body">${empty('alert', 'Không hiển thị được màn “' + m.title + '”', esc((e && e.message) || String(e)) + '. Bấm F5 để tải lại; nếu vẫn lỗi, chụp màn hình này gửi người phụ trách.')}</div></div>`;
+    }
     fitTop();
     renderNav();
     window.scrollTo(0, 0);

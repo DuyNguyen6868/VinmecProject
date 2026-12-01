@@ -30,8 +30,12 @@
   // Máy chủ vẫn chặn sửa phân quyền của người không phải Quản trị (api/admin action 'perms').
   const permsOk = () => !!(VM.store.currentUser() || {}).admin;
   function render(view, top, arg) {
+    // Người khác vừa đăng nhập trong cùng trang (không F5): bỏ dữ liệu của người trước, tải lại
+    if (data && data.me && data.me.id !== (VM.store.currentUser() || {}).id) data = null;
     tab = arg === 'perms' && permsOk() ? 'perms' : 'users';
-    if (arg === 'perms' && tab !== 'perms') { VM.ui.go('admin'); return; }
+    // Không được xem Phân quyền: vẽ luôn tab Tài khoản tại chỗ và chỉ sửa địa chỉ. Trước đây chuyển trang bằng VM.ui.go rồi chờ
+    // hashchange vẽ lại – có lúc sự kiện đó bị bỏ qua nên màn trống trơn (Quản trị báo 01/12/2026).
+    if (arg === 'perms' && tab !== 'perms') { try { history.replaceState(null, '', location.pathname + location.search + '#/admin'); } catch (_) { } }
     top.innerHTML = `<button class="btn primary" id="adAdd">${icon('plus', 's')}<span class="label">Thêm tài khoản</span></button>`;
     view.innerHTML = `<div class="ad-wrap">
       <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:14px">
