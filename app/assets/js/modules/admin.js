@@ -166,9 +166,12 @@
   function drawPerms(view) {
     const edit = data.me.admin, draft = { head: data.perms.head.slice(), pharmacist: data.perms.pharmacist.slice() };
     const groups = [...new Set(data.features.map(f => f.group))];
-    const box = (r, f) => `<label class="ad-ck"><input type="checkbox" data-r="${r}" data-f="${f.id}" ${draft[r].includes(f.id) ? 'checked' : ''} ${edit ? '' : 'disabled'} aria-label="${esc(roleLabel(r) + ': ' + f.label)}"></label>`;
+    // Chỉ đọc (Trưởng khoa / Dược sĩ): hiện ✓ / — rõ ràng thay vì ô đánh dấu bị khóa (ô disabled mờ 30% trông như bảng trống – 01/12/2026)
+    const box = (r, f) => !edit
+      ? (draft[r].includes(f.id) ? `<span class="ad-all" title="${esc(roleLabel(r))} có quyền này" aria-label="${esc(roleLabel(r) + ': ' + f.label + ' – có')}">${icon('check', 's')}</span>` : `<span class="ad-no" title="${esc(roleLabel(r))} không có quyền này" aria-label="${esc(roleLabel(r) + ': ' + f.label + ' – không')}">—</span>`)
+      : `<label class="ad-ck"><input type="checkbox" data-r="${r}" data-f="${f.id}" ${draft[r].includes(f.id) ? 'checked' : ''} aria-label="${esc(roleLabel(r) + ': ' + f.label)}"></label>`;
     $('#adBody').innerHTML = `<div class="card">
-      <div class="card-h"><div style="flex:1"><h3>Phân quyền theo chức năng</h3><div class="sub">${edit ? 'Bật / tắt từng chức năng cho Trưởng khoa và Dược sĩ của cơ sở này. Quản trị luôn đủ quyền.' : 'Chỉ Quản trị được sửa bảng này.'} Thay đổi áp dụng khi người dùng tải lại trang (F5) hoặc vào ca sau.</div></div></div>
+      <div class="card-h"><div style="flex:1"><h3>Phân quyền theo chức năng</h3><div class="sub">${edit ? 'Bật / tắt từng chức năng cho Trưởng khoa và Dược sĩ của cơ sở này. Quản trị luôn đủ quyền.' : `Đang xem (chỉ đọc): ${icon('check', 's')} = có quyền, — = không có. Chỉ tài khoản Quản trị được sửa bảng này.`} Thay đổi áp dụng khi người dùng tải lại trang (F5) hoặc vào ca sau.</div></div></div>
       <div class="table-wrap"><table class="t ad-perm"><thead><tr><th>Chức năng</th><th class="ad-c">${esc(roleLabel('admin'))}</th><th class="ad-c">${esc(roleLabel('head'))}</th><th class="ad-c">${esc(roleLabel('pharmacist'))}</th></tr></thead>
       <tbody>${groups.map(g => `<tr class="ad-g"><td colspan="4">${esc(g)}</td></tr>` + data.features.filter(f => f.group === g).map(f => `<tr>
         <td><b>${esc(f.label)}</b><div class="muted small">${esc(f.desc)}</div></td>

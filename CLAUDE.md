@@ -601,6 +601,11 @@ Mức cảnh báo của `backup.status()`:
 
 ## 8. Nhật ký thay đổi
 
+### 01/12/2026 – Bảng Phân quyền không còn "trống" khi xem bằng tài khoản không phải Quản trị (nhánh `Duy`)
+
+- Trưởng khoa / Dược sĩ chỉ xem được bảng Phân quyền: các ô đánh dấu bị khóa, và quy tắc chung `.t input[type=checkbox]:disabled{opacity:.3}` (làm cho ô chọn ở Sổ vay) làm cả ô đã tick mờ 30% → trông như bảng trống. Chế độ chỉ đọc giờ hiện ✓ (có quyền) / — (không có) như cột Quản trị, dòng dưới tiêu đề ghi rõ cách đọc. Quản trị vẫn sửa bằng ô đánh dấu như cũ.
+- Kiểm tra (dev.mjs + SQLite tạm, Trưởng khoa): 17 ✓ + 5 — ở 2 cột Trưởng khoa / Dược sĩ, khớp `DEFAULT_PERMS`.
+
 ### 01/12/2026 – Chọn ĐVT theo quy cách đóng gói, sửa chữ "Sổ vay" bị cắt trên điện thoại, ẩn danh mục hàng ở Bán hàng (nhánh `Duy`)
 
 - **ĐVT theo quy cách đóng gói** (`VM.store.unitsOf(p)`, `packSpec`, `unitLabel` trong `store.js`): file danh mục của khoa chỉ có 1 ĐVT, quy cách nằm trong tên (`Hộp 35viên`, `Hộp 50v`, `H/20gói`, `H30v`, `hộp 30 gói`, `Lọ 30v`, `Hộp 3 vỉ x 10 viên`). Đọc ra ĐVT lớn hơn (Vỉ / Hộp / Lọ / Chai / Túi) khi ĐVT nhỏ nhất cùng loại (viên / gói / ống / miếng), giá = giá ĐVT nhỏ nhất × hệ số. **Chỉ tính lúc chạy, không ghi vào danh mục / máy chủ**; ĐVT danh mục đã có (cùng tên hoặc cùng hệ số) được ưu tiên. Trên 516 thuốc thật: 10 thuốc có quy cách đọc được, còn lại giữ 1 ĐVT.
