@@ -12,7 +12,7 @@
       && (!from || new Date(s.paidAt) >= from) && (!to || new Date(s.paidAt) <= to));
     if (f.q.trim()) {
       const q = VM.normalize(f.q);
-      list = list.filter(s => [s.code, s.customer, s.pid, s.sellerName, ...s.items.flatMap(i => [i.name, i.code, i.sap])].some(x => VM.normalize(x).includes(q)) ||
+      list = list.filter(s => [s.code, s.customer, s.pid, s.dob && VM.fmtDate(s.dob), s.sellerName, ...s.items.flatMap(i => [i.name, i.code, i.sap])].some(x => VM.normalize(x).includes(q)) ||
         s.items.some(i => VM.fuzzyScore(f.q, i.name) >= 80));
     }
     return list.sort((a, b) => b.paidAt.localeCompare(a.paidAt));
@@ -57,14 +57,14 @@
     const when = d => VM.ymd(d) === today ? VM.fmtTime(d) : `${VM.fmtDate(d).slice(0, 5)} ${VM.fmtTime(d)}`;
     const short = c => String(c).split('-').slice(-2).join('-');
     $('#hTable').innerHTML = `<table class="t ht"><thead><tr>
-      <th class="h-c"><input type="checkbox" id="hAll" aria-label="Chọn tất cả"></th><th class="h-code">Mã đơn</th><th class="h-time">Thời gian</th><th class="h-items">Mặt hàng</th><th class="h-who hide-m">Dược sĩ</th><th class="h-cus xd">Khách / PID</th><th class="h-pay">Thanh toán</th><th class="h-tot num">Tổng tiền</th><th class="h-rec">Đối soát</th></tr></thead><tbody>
+      <th class="h-c"><input type="checkbox" id="hAll" aria-label="Chọn tất cả"></th><th class="h-code">Mã đơn</th><th class="h-time">Thời gian</th><th class="h-items">Mặt hàng</th><th class="h-who hide-m">Dược sĩ</th><th class="h-cus xd">Khách hàng</th><th class="h-pay">Thanh toán</th><th class="h-tot num">Tổng tiền</th><th class="h-rec">Đối soát</th></tr></thead><tbody>
       ${rows.map(s => `<tr class="clickable ${s.status === 'cancelled' ? 'done' : ''}" data-id="${s.id}">
         <td data-stop><input type="checkbox" data-sel="${s.id}" ${selected.has(s.id) ? 'checked' : ''} ${s.status !== 'paid' ? 'disabled' : ''} aria-label="Chọn ${esc(s.code)}"></td>
         <td class="mono strike" title="${esc(s.code)}">${esc(short(s.code))}${s.status === 'cancelled' ? ' ' + VM.ui.pill('bad', 'Hủy') : ''}</td>
         <td class="h-time" title="${esc(VM.fmtDT(s.paidAt))}">${when(s.paidAt)}</td>
         <td class="h-items">${s.items.map(i => `<div title="${esc(i.name)}"><span class="h-nm">${esc(i.name)}</span><span class="h-q">× ${num(i.qty)} ${esc(String(i.unit || '').toLowerCase())}</span></div>`).join('')}</td>
         <td class="hide-m" title="${esc(s.sellerName)}">${esc(s.sellerName)}</td>
-        <td class="xd" title="${esc([s.customer, s.pid].filter(Boolean).join(' · '))}">${esc(s.customer || '—')}${s.pid ? ` · <span class="mono">${esc(s.pid)}</span>` : ''}</td>
+        <td class="xd" title="${esc([s.customer, s.dob && 'NS ' + VM.fmtDate(s.dob), s.pid && 'PID ' + s.pid].filter(Boolean).join(' · '))}">${esc(s.customer || (s.dob ? '' : '—'))}${s.dob ? `${s.customer ? ' · ' : ''}<span class="muted">${esc(VM.fmtDate(s.dob))}</span>` : ''}${s.pid ? ` · <span class="mono">${esc(s.pid)}</span>` : ''}</td>
         <td class="h-pay">${s.payment === 'qr' ? VM.ui.pill('info', 'QR', 'qr') : VM.ui.pill('', 'Tiền mặt', 'cash')}</td>
         <td class="num strong">${money(s.total)}</td>
         <td class="h-rec">${s.status !== 'paid' ? '' : s.recon === 'done' ? VM.ui.pill('ok', 'Đã nhập', 'check') : VM.ui.pill('warn', 'Chờ nhập', 'clock')}</td></tr>`).join('')}
@@ -102,7 +102,7 @@
     VM.ui.modal({
       title: 'Đơn ' + s.code, sub: `${VM.fmtDT(s.paidAt)} · ${esc(s.sellerName)}`, ic: 'receipt', size: 'lg',
       body: `${s.status === 'cancelled' ? `<div class="alert bad" style="margin-bottom:12px">${icon('x', 's')}<span>Đơn đã hủy lúc ${VM.fmtDT(s.cancelledAt)} bởi ${esc(s.cancelledBy)}. Lý do: ${esc(s.cancelReason)}</span></div>` : ''}
-        <dl class="kv" style="margin-bottom:14px"><dt>Khách hàng</dt><dd>${esc(s.customer || '—')} ${s.pid ? '· PID ' + esc(s.pid) : ''}</dd>
+        <dl class="kv" style="margin-bottom:14px"><dt>Khách hàng</dt><dd>${esc(s.customer || '—')}${s.dob ? ' · sinh ngày ' + esc(VM.fmtDate(s.dob)) : ''}${s.pid ? ' · PID ' + esc(s.pid) : ''}</dd>
           <dt>Thanh toán</dt><dd>${s.payment === 'qr' ? 'Chuyển khoản QR' : 'Tiền mặt'}${s.given ? ` · khách đưa ${money(s.given)}, thối ${money(s.given - s.total)}` : ''}</dd>
           <dt>Đối soát OH/SAP</dt><dd>${s.recon === 'done' ? `Đã nhập (${esc(s.reconBy || '')} · ${VM.fmtDT(s.reconAt)})` : 'Chưa nhập'}</dd></dl>
         <div class="card"><div class="table-wrap"><table class="t"><thead><tr><th>Mặt hàng</th><th>Lô</th><th>ĐVT</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th></tr></thead><tbody>
@@ -131,8 +131,9 @@
 
   function exportXls(list = filtered(), prefix = 'vinmec_lich_su_ban') {
     const pay = s => s.payment === 'qr' ? 'QR' : 'Tiền mặt';
-    const summary = [['Mã đơn', 'Thời gian', 'Mã DS', 'Dược sĩ', 'Khách hàng', 'PID', 'Thanh toán', 'Số mặt hàng', 'Tổng tiền', 'Trạng thái', 'Đối soát OH/SAP', 'Lý do hủy'],
-      ...list.map(s => [s.code, VM.fmtDT(s.paidAt), s.sellerId, s.sellerName, s.customer, s.pid, pay(s), s.items.length, s.total, s.status === 'paid' ? 'Hoàn tất' : 'Đã hủy', s.recon === 'done' ? 'Đã nhập' : 'Chưa nhập', s.cancelReason || ''])];
+    const oldPid = list.some(s => s.pid); // PID chỉ còn ở đơn cũ (bỏ ô PID 02/12/2026)
+    const summary = [['Mã đơn', 'Thời gian', 'Mã DS', 'Dược sĩ', 'Khách hàng', 'Ngày sinh', ...(oldPid ? ['PID'] : []), 'Thanh toán', 'Số mặt hàng', 'Tổng tiền', 'Trạng thái', 'Đối soát OH/SAP', 'Lý do hủy'],
+      ...list.map(s => [s.code, VM.fmtDT(s.paidAt), s.sellerId, s.sellerName, s.customer, s.dob ? VM.fmtDate(s.dob) : '', ...(oldPid ? [s.pid || ''] : []), pay(s), s.items.length, s.total, s.status === 'paid' ? 'Hoàn tất' : 'Đã hủy', s.recon === 'done' ? 'Đã nhập' : 'Chưa nhập', s.cancelReason || ''])];
     const details = [['Mã đơn', 'Ngày', 'Giờ', 'Dược sĩ', 'Mã hàng', 'Mã SAP', 'Tên hàng', 'Kho', 'Lô', 'ĐVT', 'Số lượng', 'Hệ số quy đổi', 'SL quy đổi (ĐV nhỏ nhất)', 'Đơn giá', 'Giá danh mục', 'Thành tiền', 'Hàng đặc biệt – người bán', 'Trạng thái'],
       ...list.flatMap(s => s.items.map(i => [s.code, VM.fmtDate(s.paidAt), VM.fmtTime(s.paidAt), s.sellerName, i.code, i.sap, i.name, i.store, i.lot, i.unit, i.qty, i.factor, i.qty * i.factor, i.price, i.listPrice, i.total, i.special ? i.seller : '', s.status === 'paid' ? 'Hoàn tất' : 'Đã hủy']))];
     const recon = [['Mã SAP', 'Mã hàng', 'Tên hàng', 'Kho', 'Lô', 'SL xuất (ĐV nhỏ nhất)', 'Số đơn', 'Mã đơn'],

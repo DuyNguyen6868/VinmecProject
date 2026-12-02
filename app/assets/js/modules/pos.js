@@ -9,7 +9,8 @@
   const draftKey = () => 'vmhub.draft.' + ((VM.store.currentUser() || {}).id || 'x');
   function loadDraft() {
     try { draft = JSON.parse(localStorage.getItem(draftKey()) || 'null'); } catch { draft = null; }
-    if (!draft) draft = { items: [], customer: '', pid: '' };
+    if (!draft) draft = { items: [], customer: '', dob: '' };
+    if (draft.dob == null) draft.dob = ''; // giỏ dở từ bản cũ (còn ô PID)
     // Không còn sửa giá tại quầy: giỏ dở từ bản cũ (đã sửa giá) quay về giá danh mục
     draft.items.forEach(i => { if (!i.special && i.listPrice != null) i.price = i.listPrice; });
   }
@@ -26,7 +27,21 @@
     if (VM.store.TRACK_STOCK && need > p.stock) return `Vượt tồn: còn ${VM.store.stockText(p)}`;
     return null;
   }
-  const cartIssue = () => !draft.items.length ? 'Giỏ hàng trống' : draft.items.map(lineIssue).find(Boolean) || null;
+  // Ngày sinh khách: dd/mm/yyyy, d/m/yyyy, ddmmyyyy, ddmmyy (năm 2 số lớn hơn năm nay → 19xx). '' = để trống, null = sai
+  function parseDob(v) {
+    v = String(v || '').trim(); if (!v) return '';
+    const k = v.match(/^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{4}|\d{2})$/) || v.match(/^(\d{2})(\d{2})(\d{4}|\d{2})$/);
+    if (!k) return null;
+    const d = +k[1], m = +k[2], now = new Date();
+    let y = +k[3];
+    if (k[3].length === 2) y += y > now.getFullYear() % 100 ? 1900 : 2000;
+    const dt = new Date(y, m - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+    if (dt > now || y < now.getFullYear() - 130) return null;
+    return `${y}-${VM.pad(m)}-${VM.pad(d)}`;
+  }
+  const dobIssue = () => parseDob(draft.dob) === null ? 'Ngày sinh của khách không đúng – nhập dd/mm/yyyy, VD 05/03/1968' : null;
+  const cartIssue = () => !draft.items.length ? 'Giỏ hàng trống' : draft.items.map(lineIssue).find(Boolean) || dobIssue();
   const defUnit = p => p.units.find(x => x.name === p.defaultUnit) || p.units[0];
   // ĐVT chọn được = ĐVT danh mục + ĐVT suy từ quy cách đóng gói trong tên (VD "Hộp 35viên" → Hộp = 35 viên), xem VM.store.unitsOf
   const unitsOf = p => VM.store.unitsOf(p);
@@ -61,9 +76,9 @@
             <button class="btn ghost icon sm cart-clear" id="clearCart" title="Xóa giỏ" aria-label="Xóa giỏ">${icon('trash', 's')}</button></div>
           <div class="cart-items" id="cartItems"></div>
           <div class="cart-foot">
-            <details class="cust" id="custBox" ${draft.customer || draft.pid ? 'open' : ''}><summary>${icon('user', 's')} Khách hàng / PID</summary>
-              <div class="cust-f"><input class="input" id="cusName" placeholder="Tên khách / SĐT" value="${esc(draft.customer)}" aria-label="Khách hàng">
-              <input class="input mono" id="cusPid" placeholder="PID" value="${esc(draft.pid)}" aria-label="PID"></div></details>
+            <details class="cust" id="custBox" ${draft.customer || draft.dob ? 'open' : ''}><summary>${icon('user', 's')} Khách hàng</summary>
+              <div class="cust-f"><input class="input" id="cusName" placeholder="Họ và tên khách" value="${esc(draft.customer)}" aria-label="Họ và tên khách" autocomplete="off" maxlength="80">
+              <input class="input" id="cusDob" placeholder="Ngày sinh" title="Ngày tháng năm sinh: dd/mm/yyyy hoặc ddmmyyyy" value="${esc(draft.dob)}" aria-label="Ngày tháng năm sinh" autocomplete="off" inputmode="numeric" maxlength="10"></div></details>
             <div class="sum-total"><span>Tổng tiền</span><strong id="sumTotal">0 đ</strong></div>
             <div id="cartIssue"></div>
             <div class="pay-btns">
@@ -75,7 +90,15 @@
       </div>`;
 
     $('#cusName').oninput = e => { draft.customer = e.target.value; saveDraft(); };
-    $('#cusPid').oninput = e => { draft.pid = e.target.value; saveDraft(); };
+    const dobEl = $('#cusDob');
+    dobEl.oninput = () => { draft.dob = dobEl.value; saveDraft(); dobEl.classList.remove('invalid'); if (dobEl.dataset.bad) { delete dobEl.dataset.bad; renderCart(); } };
+    dobEl.onblur = () => { // chuẩn về dd/mm/yyyy; sai thì viền đỏ + chặn thanh toán (báo ở dưới tổng tiền)
+      const v = parseDob(dobEl.value);
+      if (v) { dobEl.value = draft.dob = VM.fmtDate(v); saveDraft(); }
+      dobEl.classList.toggle('invalid', v === null);
+      if (v === null) dobEl.dataset.bad = '1';
+      renderCart();
+    };
     const si = $('#posSearch');
     si.addEventListener('input', () => { voicePending = null; $('#voiceLive').classList.add('hidden'); hl = 0; moved = false; drawRes(); });
     si.addEventListener('keydown', e => {
@@ -245,7 +268,7 @@
       it.unit = u.name; it.factor = u.factor; it.price = u.price; it.listPrice = u.price; saveDraft(); renderCart();
     });
     $('#sumTotal').textContent = money(total());
-    const issue = draft.items.length ? cartIssue() : null;
+    const dobEl = $('#cusDob'), issue = draft.items.length ? (draft.items.map(lineIssue).find(Boolean) || (dobEl && dobEl.dataset.bad ? dobIssue() : null)) : null; // ngày sinh: chỉ báo sau khi rời ô (đang gõ dở thì thôi)
     $('#cartIssue').innerHTML = issue ? `<div class="alert bad">${icon('alert', 's')}<span>${esc(issue)}</span></div>` : '';
     $('#payQr').disabled = $('#payCash').disabled = !draft.items.length || !!issue;
     renderLow();
@@ -310,7 +333,7 @@
 
   async function newOrder() {
     if (draft.items.length && !(await VM.ui.confirm({ title: 'Tạo đơn mới?', message: 'Giỏ hàng hiện tại chưa thanh toán sẽ bị xóa.', ok: 'Tạo đơn mới', danger: true }))) return;
-    draft = { items: [], customer: '', pid: '' }; saveDraft();
+    draft = { items: [], customer: '', dob: '' }; saveDraft();
     $('#cusName').value = ''; $('#cusPid').value = '';
     $('#custBox').open = false; renderCart(); $('#posSearch').focus();
   }
@@ -360,7 +383,7 @@
   // ---------- payment ----------
   function openPay(mode) {
     const issue = cartIssue();
-    if (issue) { VM.ui.toast(issue, 'warn'); return; }
+    if (issue) { if (issue === dobIssue() && $('#cusDob')) { $('#custBox').open = true; $('#cusDob').focus(); } VM.ui.toast(issue, 'warn'); return; }
     const t = total(), code = VM.store.orderCode(true), memo = VM.store.payMemo(code), admin = VM.store.can('bank');
     let hasBank = bankOk(), unbind = null;
     const cashQuick = [...new Set([t, Math.ceil(t / 10000) * 10000, Math.ceil(t / 50000) * 50000, Math.ceil(t / 100000) * 100000, Math.ceil(t / 200000) * 200000, Math.ceil(t / 500000) * 500000])].filter(v => v >= t).slice(0, 4);
@@ -456,7 +479,7 @@
     const st = S();
     const code = VM.store.orderCode(false);
     const items = draft.items.map(i => ({ productId: i.productId, code: i.code, sap: i.sap, name: i.name, lot: i.lot, store: i.store, unit: i.unit, factor: i.factor, qty: i.qty, price: i.price, listPrice: i.listPrice, total: i.qty * i.price, special: !!i.special, seller: i.seller || '' }));
-    const sale = { id: VM.uid('s_'), code, createdAt: VM.iso(), paidAt: VM.iso(), sellerId: u.id, sellerName: u.name, customer: draft.customer.trim(), pid: draft.pid.trim(), items, total: VM.sum(items, i => i.total), payment, given: payment === 'cash' ? given : null, status: 'paid', recon: 'pending' };
+    const sale = { id: VM.uid('s_'), code, createdAt: VM.iso(), paidAt: VM.iso(), sellerId: u.id, sellerName: u.name, customer: draft.customer.trim(), dob: parseDob(draft.dob) || '', items, total: VM.sum(items, i => i.total), payment, given: payment === 'cash' ? given : null, status: 'paid', recon: 'pending' };
     items.forEach(i => {
       if (i.special) return;
       const p = VM.store.product(i.productId);
@@ -466,8 +489,8 @@
     st.sales.push(sale);
     VM.store.log('Bán hàng', 'Bán lẻ', `${items.length} mặt hàng · ${money(sale.total)} · ${payment === 'qr' ? 'QR' : 'Tiền mặt'}`, code);
     VM.store.save('sale');
-    draft = { items: [], customer: '', pid: '' }; saveDraft();
-    if ($('#cusName')) { $('#cusName').value = ''; $('#cusPid').value = ''; renderCart(); drawRes(); }
+    draft = { items: [], customer: '', dob: '' }; saveDraft();
+    if ($('#cusName')) { $('#cusName').value = ''; $('#cusDob').value = ''; $('#cusDob').classList.remove('invalid'); renderCart(); drawRes(); }
     return sale;
   }
 
@@ -475,7 +498,7 @@
     const st = S().settings;
     return `<div class="receipt"><h2 style="text-align:center">${esc(st.pharmacyName)}</h2>
       <div style="text-align:center">PHIẾU BÁN HÀNG</div>
-      <div>Mã đơn: <b>${esc(s.code)}</b><br>Thời gian: ${VM.fmtDT(s.paidAt)}<br>Dược sĩ: ${esc(s.sellerName)}${s.customer ? '<br>Khách: ' + esc(s.customer) : ''}${s.pid ? ' · PID: ' + esc(s.pid) : ''}</div>
+      <div>Mã đơn: <b>${esc(s.code)}</b><br>Thời gian: ${VM.fmtDT(s.paidAt)}<br>Dược sĩ: ${esc(s.sellerName)}${s.customer ? '<br>Khách: ' + esc(s.customer) : ''}${s.dob ? (s.customer ? ' · ' : '<br>Khách: ') + 'NS ' + esc(VM.fmtDate(s.dob)) : ''}${s.pid ? ' · PID: ' + esc(s.pid) : ''}</div>
       <table><thead><tr><th>Mặt hàng</th><th class="r">SL</th><th class="r">T.Tiền</th></tr></thead><tbody>
       ${s.items.map(i => `<tr><td>${esc(i.name)}<br><small>${num(i.price)} đ/${esc(i.unit)}</small></td><td class="r">${i.qty}</td><td class="r">${num(i.total)}</td></tr>`).join('')}
       </tbody></table>

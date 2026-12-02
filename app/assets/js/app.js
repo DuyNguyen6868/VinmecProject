@@ -240,8 +240,7 @@
       <p class="muted" style="margin:0">Không có thao tác trong ${VM.auth.IDLE_MIN} phút. Nhập mật khẩu để tiếp tục – công việc đang làm dở vẫn giữ nguyên.</p>
       <div class="lg-fac lock-me"><span class="avatar">${esc(VM.initials(u.name))}</span><span><b>${esc(u.name)}</b><small>${esc(u.facilityName || u.facility)} · ${esc(u.username || '')}</small></span><button type="button" class="linkbtn" id="lkSwitch">Đổi người</button></div>
       <form novalidate>
-        <input type="text" autocomplete="username" value="${esc(u.username || '')}" hidden>
-        ${pwField('lkPw', 'Mật khẩu', 'current-password')}
+        ${pwField('lkPw', 'Mật khẩu', 'new-password')}
         <span class="hint lg-caps" id="lgCaps" hidden>${icon('alert', 's')} Đang bật Caps Lock</span>
         <div class="alert bad hidden" id="lgErr" role="alert"></div>
         <button class="btn primary xl block" id="lgGo" type="submit">${icon('arrowr')} Mở khóa</button>
@@ -266,13 +265,30 @@
     })();
     const pw = ov.querySelector('#lkPw');
     ov.querySelector('#lkSwitch').onclick = switchUser;
-    bindForm(ov, async show => {
+    // Mở khóa phải TỰ GÕ mật khẩu: mật khẩu trình duyệt / tiện ích đã lưu mà tự điền thì ai đứng trước máy cũng mở được.
+    // Không có ô tên đăng nhập + autocomplete="new-password" → trình duyệt không tự điền; còn lọt (tiện ích, chọn tay từ danh sách) thì xóa đi.
+    ['data-lpignore', 'data-1p-ignore', 'data-bwignore'].forEach(a => pw.setAttribute(a, 'true'));
+    pw.setAttribute('data-form-type', 'other');
+    const isAuto = () => { for (const s of [':autofill', ':-webkit-autofill']) { try { if (pw.matches(s)) return true; } catch (_) { } } return false; };
+    const TYPE_IT = 'Hãy tự gõ mật khẩu – màn khóa không dùng mật khẩu trình duyệt đã lưu.';
+    let typed = false; // ô có giá trị do người dùng gõ / dán thật (sự kiện isTrusted)
+    const wipe = () => { pw.value = ''; typed = false; showErr(TYPE_IT); pw.focus(); };
+    pw.addEventListener('input', e => {
+      // Gõ phím / IME / dán / xóa đều có inputType; trình duyệt tự điền hay tiện ích gán giá trị thì không có (hoặc insertReplacementText)
+      const t = e.inputType || '';
+      if (!pw.value) { typed = false; return; }
+      if (!e.isTrusted || !t || t === 'insertReplacementText' || isAuto()) return wipe();
+      typed = true;
+    });
+    [60, 600, 1500].forEach(ms => setTimeout(() => { if (lk && lk.ov === ov && isAuto()) wipe(); }, ms));
+    const showErr = bindForm(ov, async show => {
+      if (isAuto() || (pw.value && !typed)) { wipe(); return; }
       if (!pw.value) { show('Nhập mật khẩu.'); pw.focus(); return; }
       await lk.done;
       const me = VM.store.currentUser() || u, pass = pw.value;
       const r = await VM.auth.login(me.facility, me.username, pass);
       if (!lk) return; // tab khác đã mở khóa / đổi người trong lúc chờ
-      if (r.status !== 200 || !r.data || !r.data.user) { show(r.noServer ? 'Máy chủ này không có chức năng đăng nhập.' : r.error); pw.value = ''; pw.focus(); return; }
+      if (r.status !== 200 || !r.data || !r.data.user) { show(r.noServer ? 'Máy chủ này không có chức năng đăng nhập.' : r.error); pw.value = ''; typed = false; pw.focus(); return; }
       const nu = r.data.user;
       if (nu.mustChange) { kickOut(); return renderPassword(nu, pass); } // vừa bị đặt lại mật khẩu trong lúc khóa
       const loc = VM.auth.toLocal(nu);
