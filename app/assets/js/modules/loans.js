@@ -27,6 +27,7 @@
   let mode = 'list';          // 'list' | 'new' | 'detail'
   let detailCode = '', justCreated = '';
   let D = null, pend = null;  // D = mã vay đang tạo; pend = thuốc vừa quét, chờ nhập số lượng
+  let scanCat = '';           // nhóm đang lọc ở bước quét (thanh phân loại 4 nhóm)
 
   const status = VM.store.loanStatus, remaining = VM.store.loanRemaining, overdue = VM.store.loanOverdue;
   const group = VM.store.loanGroup, vOpen = VM.store.voucherOpen;
@@ -81,9 +82,9 @@
     $('#lXls').onclick = openExport;
     $('#lPrint').onclick = printBook;
     $('#lStats').onclick = () => VM.ui.go('loanstats');
-    $('#lCat').onclick = () => VM.loanCat.open(paintCat);
+    $('#lCat').onclick = () => VM.loanCat.open(paintCat, { view: true });
     paintCat();
-    if (arg === 'catalog') setTimeout(() => VM.loanCat.open(paintCat), 30);
+    if (arg === 'catalog') setTimeout(() => VM.loanCat.open(paintCat, { view: true }), 30);
     draw();
     const key = e => { if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey && !typing()) { e.preventDefault(); VM.ui.go('loans/new'); } };
     document.addEventListener('keydown', key);
@@ -98,7 +99,7 @@
     $('#lCatN').textContent = i ? VM.num(i.n) : w ? '…' : '';
     b.classList.toggle('need', !i && !w);
     b.title = i ? `Danh mục thuốc vay: ${i.file} · ${VM.num(i.n)} thuốc – đã lưu trên hệ thống, mọi máy tự nhận`
-      : w ? 'Đang tải danh mục thuốc vay từ máy chủ…' : 'Chưa có danh mục thuốc vay – bấm để tải file (Mã thuốc · Tên thuốc · ĐVT)';
+      : w ? 'Đang tải danh mục thuốc vay từ máy chủ…' : 'Chưa có danh mục thuốc vay – tải file ở Khác → Danh mục chung';
   }
 
   function inTab(v) {
@@ -269,11 +270,12 @@
     $('#nlBody').innerHTML = `
       <div class="nl-sec nl-scan" id="nlScanBox">
         <div class="step-l">${icon('scan', 's')} Quét mã thuốc / vật tư</div>
+        <div class="nl-catbar" id="nlCatBar"></div>
         <div class="scan-row">
           <div class="input-icon scan-in">${icon('scan')}<input class="input" id="lItem" autocomplete="off" placeholder="Quét mã QR hoặc nhập tên thuốc"></div>
           <button class="btn icon" id="lScan" title="Quét bằng camera" aria-label="Quét bằng camera">${icon('qr')}</button>
         </div>
-        <div class="muted small nl-src">${(i => i ? `Tìm trong <b>danh mục thuốc vay</b> (${VM.num(i.n)} thuốc) và danh mục hàng.` : VM.loanCat.waiting() ? 'Đang tải danh mục thuốc vay từ máy chủ…' : `Chưa có danh mục thuốc vay – <button type="button" class="linkbtn" id="nlCat">tải file danh mục</button> để quét / tìm đủ thuốc của kho.`)(VM.loanCat.info())} Quét xong sẽ hỏi số lượng; quét lại cùng thuốc (cùng lô) thì cộng dồn.</div>
+        <div class="muted small nl-src">${(i => i ? `Tìm trong <b>danh mục thuốc vay</b> (${VM.num(i.n)} thuốc) và danh mục hàng.` : VM.loanCat.waiting() ? 'Đang tải danh mục thuốc vay từ máy chủ…' : `Chưa có danh mục thuốc vay – tải file ở <button type="button" class="linkbtn" id="nlCat">Khác → Danh mục chung</button> để quét / tìm đủ thuốc của kho.`)(VM.loanCat.info())} Quét xong sẽ hỏi số lượng; quét lại cùng thuốc (cùng lô) thì cộng dồn.</div>
       </div>
       <div class="nl-sec nl-qty hidden" id="nlQty" aria-live="polite"></div>
       <div class="nl-list" id="nlList">
@@ -285,17 +287,24 @@
         <button class="btn primary xl" id="nlDone">${icon('checkc')} Hoàn thành vay thuốc <span class="nl-n" id="nlDoneN"></span></button>
       </div>`;
     const item = $('#lItem');
+    // Thanh phân loại 4 nhóm như Bán hàng (08/12/2026): lọc gợi ý theo nhóm; thuốc danh mục vay xếp nhóm theo mã OH (VM.loanCat.catOf)
+    const catOfX = x => x.c ? VM.loanCat.catOf(x.c) : (VM.store.CATEGORIES[x.p.category] ? x.p.category : 'other');
+    VM.ui.catBar($('#nlCatBar'), {
+      cat: scanCat,
+      counts: () => { const c = { '': 0 }; VM.loanCat.items().forEach(it => { c[''] += 1; const k = VM.loanCat.catOf(it); c[k] = (c[k] || 0) + 1; }); pool().forEach(p => { c[''] += 1; const k = VM.store.CATEGORIES[p.category] ? p.category : 'other'; c[k] = (c[k] || 0) + 1; }); return c; },
+      onCat: k => { scanCat = k; item.focus(); if (item.value.trim()) item.dispatchEvent(new Event('input')); },
+    });
     VM.ui.suggest(item, {
       min: 1,
       items: q => {
         // thuốc trong danh mục vay (tìm nhanh) + mặt hàng bán lẻ không có trong danh mục vay, xếp chung theo điểm
-        const cs = VM.loanCat.search(q, 7).map(x => ({ c: x.item, s: x.s }));
+        const cs = VM.loanCat.search(q, scanCat ? 60 : 7).map(x => ({ c: x.item, s: x.s }));
         const ps = pool().map(p => ({ p, s: Math.max(...['name', 'code', 'sap', 'ingredient'].map(k => VM.fuzzyScore(q, p[k]))) })).filter(x => x.s >= 60);
-        return cs.concat(ps).sort((a, b) => b.s - a.s).slice(0, 7).map(x => x.c ? {
-        html: `<span class="tag lcat" title="Danh mục thuốc vay">Vay</span><span class="nm">${esc(x.c.name)}</span><span class="sub">${esc(x.c.unit || '—')} · <span class="mono">${esc(x.c.code)}</span></span>`,
+        return cs.concat(ps).filter(x => !scanCat || catOfX(x) === scanCat).sort((a, b) => b.s - a.s).slice(0, 7).map(x => x.c ? {
+        html: `<span class="tag ${catOfX(x)}" title="${esc(VM.store.CATEGORIES[catOfX(x)].label)} · danh mục thuốc vay">${esc(VM.store.CATEGORIES[catOfX(x)].short)}</span><span class="nm">${esc(x.c.name)}</span><span class="sub">${esc(x.c.unit || '—')} · <span class="mono">${esc(x.c.code)}</span></span>`,
         pick: () => askQty(VM.loanCat.productOf(x.c), null, null, x.c),
       } : {
-        html: `<span class="tag ${x.p.category}">${VM.store.CATEGORIES[x.p.category].short}</span><span class="nm">${esc(x.p.name)}</span><span class="sub">${esc(VM.store.baseUnit(x.p).name)}</span>`,
+        html: `<span class="tag ${catOfX(x)}">${esc(VM.store.CATEGORIES[catOfX(x)].short)}</span><span class="nm">${esc(x.p.name)}</span><span class="sub">${esc(VM.store.baseUnit(x.p).name)}</span>`,
         pick: () => askQty(x.p),
       });
       },
@@ -309,7 +318,7 @@
     $('#lScan').onclick = () => openScanner(code => { if (!handleScan(code)) { item.value = code; item.focus(); VM.ui.toast('Không tìm thấy mã trong danh mục – sửa thành tên thuốc rồi Enter để ghi hàng ngoài danh mục', 'warn', 5000); } });
     $('#nlDone').onclick = finishScan;
     $('#nlCancel').onclick = cancelDraft;
-    if ($('#nlCat')) $('#nlCat').onclick = () => VM.loanCat.open(() => { if (D && D.step === 'scan' && !pend) drawScan(); });
+    if ($('#nlCat')) $('#nlCat').onclick = () => VM.ui.go('master');
     drawItems();
     setTimeout(() => { if ($('#lItem') && !pend) $('#lItem').focus(); }, 60);
   }
@@ -446,7 +455,7 @@
     else {
       key = VM.uid('d_');
       const c = x.c, unitIn = $('#lUnitIn') ? $('#lUnitIn').value.trim() : '';
-      D.items.push({ key, productId: x.p ? x.p.id : '', itemCode: c ? c.code : x.p ? x.p.code : '', sap: c ? c.code : x.p ? (x.p.sap || '') : '', name: x.name,
+      D.items.push({ key, productId: x.p ? x.p.id : '', itemCode: c ? c.code : x.p ? x.p.code : '', sap: c ? (c.sap || c.code) : x.p ? (x.p.sap || '') : '', name: x.name,
         unit: c ? (c.unit || unitIn) : x.p ? VM.store.baseUnit(x.p).name : unitIn, qty: n, lot: x.lot, expiry: x.expiry, gs1: !!x.g, lotSrc: x.lotSrc || 'manual', lcat: !!c });
     }
     draftSave();

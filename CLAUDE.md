@@ -195,7 +195,7 @@ Kèm theo: Tổng quan, Lịch sử bán (đối soát OH/SAP), Danh mục hàng
 ## 3. Kiến trúc & quy ước code
 
 - **HTML/CSS/JS thuần, không build, không thư viện ngoài.** Script thường (không phải ES module), dùng chung namespace `window.VM`. Lý do: phải chạy được qua `file://` và khi mất mạng.
-- **Thứ tự nạp** trong `index.html` là bắt buộc: `core/util` → `store` → `xlsx` → `backup` → `auth` → `drugs` → `sync` → `ai` → `settle` → `loancat` → `ui` → `tour` → `modules/*` (… `settings`, `admin`) → `app.js`.
+- **Thứ tự nạp** trong `index.html` là bắt buộc: `core/util` → `store` → `xlsx` → `backup` → `auth` → `drugs` → `sync` → `ai` → `settle` → `loancat` → `ui` → `tour` → `modules/*` (… `master`, `backup-view`, `settings`, `admin`) → `app.js`.
   - Module mới phải thêm `<script>` vào trước `app.js`.
   - Thứ tự các thẻ `<script>` cũng chính là thứ tự xuất hiện trên menu.
 - Mỗi file bọc trong `(function (VM) { 'use strict'; ... })(window.VM);`.
@@ -298,6 +298,7 @@ VM.ui.register({ id, title, group: 'retail'|'loans'|'invoices'|'system', icon,
 | `vmhub.qtDay`              | Lựa chọn ở hộp Copy quyết toán trong ngày: `{by:'recv'                                                                     |
 | `vmhub.loanDir`            | Chiều vay đang lọc ở Sổ vay: `''` cả 2 chiều, `Y001` Nhà thuốc vay, `Y003` Kho nội trú vay |
 | `vmhub.xlsRange`           | Lựa chọn ở hộp Xuất Excel theo thời gian: `{sales / loans / invoices: {mode, from, to, view}}`, mode = day / week / month / range / all |
+| `vmhub.toolCopy`           | Hộp "Copy cho file tool" ở hóa đơn: `{money:'inv'|'line', head}` |
 | `vmhub.device`             | Mã ngẫu nhiên của trình duyệt này (`core/sync.js`), máy chủ dùng để biết mã vay / mã đơn trùng là do máy khác tạo |
 | `vmhub.act`                | Thời điểm thao tác cuối (ms), dùng chung giữa các tab để khóa màn hình khi không thao tác (ghi ≤ 1 lần / 10 giây) |
 | `vmhub.lock`               | `{at, id}` khi màn hình đang khóa; tab khác thấy khóa theo, bị xóa thì mở theo (cùng người) / về màn đăng nhập (người khác) |
@@ -600,6 +601,18 @@ Mức cảnh báo của `backup.status()`:
   - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools, và khi mất mạng sửa được số TK trên mã QR của máy đó (cần chạm vào máy: khóa màn hình 15 phút, kết thúc ca khi rời quầy). `api/sync` kiểm tra quyền theo loại bản ghi + các quy tắc ở §4 "Máy chủ kiểm tra từng bản ghi"; ngoài các quy tắc đó máy chủ vẫn tin nội dung bản ghi do máy đã đăng nhập gửi lên (VD sổ vay / hóa đơn: người có quyền `loans` / `invoices` sửa được nội dung, nhưng không xóa được, và lịch sử `returns` / `edits` / `history` chỉ nối thêm).
 
 ## 8. Nhật ký thay đổi
+
+### 08/12/2026 – Danh mục chung ở Khác, 4 nhóm ở Sổ vay, sửa số lượng XML, copy 5 trường cho tool, khớp tên thuốc NCC (nhánh `claude/inspiring-noether-38poaw`, từ `Duy`)
+
+- **Màn mới Khác → Danh mục chung** (`modules/master.js`, `#/master`, quyền `catalog`; tải file / thêm thuốc cần `catalog_edit` hoặc `loans`): nơi **duy nhất** tải file danh mục. 1 file hợp nhất (bảng giá + danh mục đầy đủ + mã SAP ↔ OH, cách gộp trong Excel: [docs/HuongDan-HopNhat-DanhMuc.md](docs/HuongDan-HopNhat-DanhMuc.md)) → chọn đưa vào **Danh mục thuốc vay** (mọi thuốc) và / hoặc **Danh mục hàng bán lẻ** (chỉ thuốc có giá: `VM.catalog.importRows(rows, file, {pricedOnly:true})`). Nút **Thêm 1 thuốc** (`VM.loanCat.addOne` + form Danh mục điền sẵn `openEditor(null, pre)`), **Tải danh mục (Excel)** 3 sheet (Danh mục hợp nhất / bán lẻ / thuốc vay, ô thiếu để trống), **File mẫu** 10 cột. Bảng gộp có thanh 4 nhóm, ô trống hiện "—".
+- **Bỏ chỗ tải file ở Sổ vay và Danh mục hàng:** nút Nhập Excel ở Danh mục → nút "Danh mục chung"; hộp Danh mục vay ở Sổ vay chỉ xem (`VM.loanCat.open(fn, {view:true})`), link tải chuyển sang `#/master`.
+- **Danh mục thuốc vay có Mã SAP:** cột "Mã SAP / Material Number in SAP" được đọc; rows lưu `[mã OH, tên, ĐVT, mã SAP]` (phần tử 4 chỉ có khi khác mã OH). Dòng vay lấy `sap` theo mã SAP thật. `catalog.js` `headKey` cũng nhận "Material Number in SAP" → mã SAP, "Old Material Number OH" → mã hàng.
+- **Sổ vay – 4 nhóm:** màn tạo mã vay có thanh Tất cả / Thuốc / TPCN / Vật tư / Khác (`#nlCatBar`) lọc gợi ý; tag gợi ý theo nhóm thay cho "Vay". Nhóm của thuốc danh mục vay theo tiền tố mã OH (`VM.store.catFromCode`, `VM.loanCat.catOf`).
+- **Sửa lỗi XML hóa đơn:** `SLuong` `2.000` (dấu chấm thập phân theo chuẩn XML) bị `VM.parseNum` đọc thành 2000. `parseXmlInvoice` dùng `xNum` (chấm = thập phân, bỏ dấu phẩy) cho số lượng / đơn giá / chiết khấu / tổng.
+- **Copy cho file tool (5 cột):** khối "Copy cho file tool" ở form ghi hóa đơn (sau khi quét / XML / OCR) và chi tiết hóa đơn: Số HĐ · Số lô · Hạn dùng (DDMMYY) · Ngày HĐ (DDMMYY) · Tổng tiền, mỗi lô 1 dòng; tổng tiền cả HĐ hoặc thành tiền từng dòng (gồm thuế); kèm tiêu đề tùy chọn. Lựa chọn nhớ ở `vmhub.toolCopy`.
+- **Quyết toán:** thứ tự đổi thành **SL hàng tổng đã về · Ngày hàng về · Số hóa đơn** (đúng thứ tự cột file quyết toán của khoa) ở form, chi tiết, Copy quyết toán, Quyết toán ngày, sheet Excel; bảng xem trước Quyết toán ngày luôn hiện tên cột.
+- **Khớp tên thuốc NCC ↔ danh mục** (`VM.store.matchName`, `nameScore`): so từ khóa sau khi bỏ dấu / quy cách đóng gói + **hàm lượng phải khớp** (khác hàm lượng bị trừ điểm nặng). Mỗi dòng hàng trong form hóa đơn có chip: ✓ đã khớp / ≈ gợi ý (bấm nhận) / ⚠ khác hàm lượng / chưa khớp → "Chọn khác" mở hộp tìm. Lựa chọn lưu ở dòng hàng (`pid`, `pidBy: 'user'|'mem'|'none'`) và **được ghi nhớ** theo NCC + tên (dựng lại từ các hóa đơn cũ, đồng bộ theo `invoices`, không thêm state mới) → lần sau cùng NCC tự khớp.
+- Kiểm tra (dev.mjs + SQLite tạm, Playwright): 20/20 bước – tải CSV 4 thuốc (2 có giá) → danh mục vay 4 thuốc đủ SAP + 4 nhóm, bán lẻ 2 thuốc có SAP; thêm 1 thuốc `AD.` → nhóm Khác; Excel 3 sheet, ô thiếu trống; Danh mục không còn Nhập Excel; hộp Sổ vay chỉ xem; thanh 4 nhóm + tag nhóm + lọc Vật tư; XML `2.000` → 2, thành tiền 3.000; khối tool `0004521|L123|310528|081226|3.150`, copy ra tab; chip gợi ý Paracetamol 500mg; thứ tự quyết toán mới; không lỗi JS (ngoài 401 trước khi đăng nhập).
 
 ### 02/12/2026 – Màn khóa bắt tự gõ mật khẩu; ô khách hàng đổi thành Họ tên + Ngày sinh (nhánh `Duy`)
 

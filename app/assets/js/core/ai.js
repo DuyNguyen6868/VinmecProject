@@ -194,6 +194,10 @@ Quy tắc:
   }
   const rate = v => { const n = VM.parseNum(String(v ?? '').replace('%', '')); return [0, 5, 8, 10].includes(n) ? n : 0; };
   const nOrNull = v => (v === null || v === undefined || v === '') ? null : VM.parseNum(v);
+  // Số trong XML HĐĐT luôn theo chuẩn máy: dấu chấm là phần THẬP PHÂN ("2.000" = 2, "15000.50" = 15000,5).
+  // Không dùng VM.parseNum ở đây: hàm đó coi ".000" là phân cách hàng nghìn kiểu Việt Nam → 2 viên thành 2000 viên.
+  const xNum = v => { const n = parseFloat(String(v ?? '').trim().replace(/,/g, '')); return isNaN(n) ? 0 : n; };
+  const xNumOrNull = v => (v === null || v === undefined || String(v).trim() === '') ? null : xNum(v);
   // Dọn lỗi hay gặp của mô hình nhỏ (giữ khớp với tidyOcr trong api/_prompt.js)
   function tidyTax(v) {
     const t = String(v ?? '').replace(/[^0-9-]/g, '').replace(/^-+|-+$/g, '');
@@ -237,13 +241,13 @@ Quy tắc:
       exp = VM.parseDate(exp.replace(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2})$/, '$1/$2/20$3'));
       return {
         id: VM.uid('ln_'), code: txt(h, 'MHHDVu'), name, country: pick('nuocsx', 'xuatxu', 'country'), lot: pick('solo', 'lot') || (lotM ? lotM[1] : ''), expiry: exp,
-        unit: txt(h, 'DVTinh'), qty: VM.parseNum(txt(h, 'SLuong')), price: VM.parseNum(txt(h, 'DGia')), discount: VM.parseNum(txt(h, 'TLCKhau')), taxRate: rate(txt(h, 'TSuat')),
+        unit: txt(h, 'DVTinh'), qty: xNum(txt(h, 'SLuong')), price: xNum(txt(h, 'DGia')), discount: xNum(txt(h, 'TLCKhau')), taxRate: rate(txt(h, 'TSuat')),
       };
     });
     return {
       supplier: txt(nban, 'Ten'), sellerTax: txt(nban, 'MST'), invoiceNo: txt(ttc, 'SHDon'), invoiceDate: VM.parseDate(txt(ttc, 'NLap')) || '', refNo: txt(doc, 'MCCQT') || txt(ttc, 'MTCuu') || '',
       invoiceSymbol: txt(ttc, 'KHMSHDon') + txt(ttc, 'KHHDon'), poNo: '', lines,
-      printedSubtotal: nOrNull(txt(tt, 'TgTCThue')), printedTax: nOrNull(txt(tt, 'TgTThue')), printedTotal: nOrNull(txt(tt, 'TgTTTBSo')),
+      printedSubtotal: xNumOrNull(txt(tt, 'TgTCThue')), printedTax: xNumOrNull(txt(tt, 'TgTThue')), printedTotal: xNumOrNull(txt(tt, 'TgTTTBSo')),
     };
   }
 

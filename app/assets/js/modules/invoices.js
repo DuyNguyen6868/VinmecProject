@@ -42,17 +42,19 @@
     document.addEventListener('keydown', onKey);
   }
 
-  // ---------- 3 trường nhập nhanh vào file quyết toán: Ngày hàng về / SL hàng tổng đã về / Số hóa đơn ----------
-  const QT_LABELS = ['Ngày hàng về', 'SL hàng tổng đã về', 'Số hóa đơn'];
+  // ---------- 3 trường nhập nhanh vào file quyết toán, ĐÚNG thứ tự cột của file quyết toán (góp ý của khoa 08/12/2026):
+  //            SL hàng tổng đã về / Ngày hàng về / Số hóa đơn → dán 1 lần vào ô "SL hàng tổng đã về" là đủ 3 cột ----------
+  const QT_LABELS = ['SL hàng tổng đã về', 'Ngày hàng về', 'Số hóa đơn'];
+  const QT_QTY = 0, QT_DATE = 1;
   const invQty = i => (i.lines && i.lines.length) ? VM.sum(i.lines, l => Number(l.qty) || 0) : (Number(i.totalQty) || 0);
   // Ngày hàng về theo DDMMYY (VD 221126) – định dạng file quyết toán / tool của khoa nhận, không dùng dd/mm/yyyy
-  const qtVals = i => [VM.ddmmyy(i.receivedAt), invQty(i) || '', i.invoiceNo || ''];
+  const qtVals = i => [invQty(i) || '', VM.ddmmyy(i.receivedAt), i.invoiceNo || ''];
   // Kiểu ô khi dán vào Excel: ngày DDMMYY và số HĐ giữ dạng chữ (không mất số 0 đầu: 051126, 0001234)
-  const qtCells = i => { const v = qtVals(i); return [{ text: v[0] }, v[1] === '' ? '' : v[1], { text: v[2] }]; };
+  const qtCells = i => { const v = qtVals(i); return [v[QT_QTY] === '' ? '' : v[QT_QTY], { text: v[QT_DATE] }, { text: v[2] }]; };
   function qtHtml(vals, note) {
     return `<div class="qt-box"><div class="qt-h">${icon('copy', 's')}<b>Nhập nhanh file quyết toán</b><span class="muted small">${note || 'Bấm từng ô để copy, hoặc copy cả 3 rồi dán vào 3 ô liền nhau trong Excel'}</span>
         <button type="button" class="btn sm primary" data-qt-all>${icon('copy', 's')} Copy cả 3 ô</button></div>
-      <div class="qt-cells">${QT_LABELS.map((l, k) => `<button type="button" class="qt-cell ${vals[k] === '' ? 'empty' : ''}" data-qt="${k}" title="Copy ${l}"><span>${l}${k ? '' : ' <small class="muted">DDMMYY</small>'}</span><b class="mono">${vals[k] === '' ? '—' : esc(k === 1 ? num(vals[k]) : vals[k])}</b>${icon('copy', 's')}</button>`).join('')}</div></div>`;
+      <div class="qt-cells">${QT_LABELS.map((l, k) => `<button type="button" class="qt-cell ${vals[k] === '' ? 'empty' : ''}" data-qt="${k}" title="Copy ${l}"><span>${l}${k === QT_DATE ? ' <small class="muted">DDMMYY</small>' : ''}</span><b class="mono">${vals[k] === '' ? '—' : esc(k === QT_QTY ? num(vals[k]) : vals[k])}</b>${icon('copy', 's')}</button>`).join('')}</div></div>`;
   }
   function bindQt(root, getInv) {
     const getVals = () => qtVals(getInv());
@@ -65,8 +67,52 @@
     const all = root.querySelector('[data-qt-all]');
     if (all) all.onclick = async () => {
       const v = getVals(); const ok = await VM.copyCells([qtCells(getInv())]); flash(all, ok);
-      VM.ui.toast(ok ? `Đã copy: ${v.join('  |  ')} – dán vào ô “Ngày hàng về” của file quyết toán` : 'Trình duyệt chặn sao chép', ok ? 'ok' : 'bad', 3500);
+      VM.ui.toast(ok ? `Đã copy: ${v.join('  |  ')} – dán vào ô “SL hàng tổng đã về” của file quyết toán` : 'Trình duyệt chặn sao chép', ok ? 'ok' : 'bad', 3500);
     };
+  }
+
+  // ---------- 5 trường cho file tool sau khi quét hóa đơn: Số HĐ / Số lô / Hạn dùng / Ngày HĐ / Tổng tiền (08/12/2026) ----------
+  // Mỗi dòng hàng (mỗi lô) là 1 dòng khi dán. Ngày dạng DDMMYY như mọi tool của khoa; số HĐ / lô giữ dạng chữ (không mất số 0 đầu).
+  // Tổng tiền mặc định = tổng thanh toán của cả hóa đơn (lặp lại mỗi dòng); "Thành tiền từng dòng" nếu tool cần tiền theo lô. Lựa chọn nhớ ở vmhub.toolCopy.
+  const TOOL_LABELS = ['Số hóa đơn', 'Số lô', 'Hạn dùng', 'Ngày hóa đơn', 'Tổng tiền'];
+  const LS_TOOL = 'vmhub.toolCopy';
+  const toolPref = () => Object.assign({ money: 'inv', head: false }, (() => { try { return JSON.parse(localStorage.getItem(LS_TOOL) || '{}'); } catch (_) { return {}; } })());
+  function toolCells(inv, pref) {
+    const lines = (inv.lines || []).filter(l => l.name || l.code || l.lot);
+    const base = l => [{ text: inv.invoiceNo || '' }, { text: (l && l.lot) || '' }, { text: l && l.expiry ? VM.ddmmyy(l.expiry) : '' }, { text: inv.invoiceDate ? VM.ddmmyy(inv.invoiceDate) : '' }];
+    const rows = lines.length ? lines.map(l => [...base(l), pref.money === 'line' ? Math.round((Number(l.amount) || 0) * (1 + (Number(l.taxRate) || 0) / 100)) : (Number(inv.total) || 0)]) : [[...base(null), Number(inv.total) || 0]];
+    return pref.head ? [TOOL_LABELS, ...rows] : rows;
+  }
+  function toolHtml() {
+    return `<div class="qt-box tool-box"><div class="qt-h">${icon('copy', 's')}<b>Copy cho file tool</b><span class="muted small">Số HĐ · Số lô · Hạn dùng · Ngày HĐ · Tổng tiền – mỗi lô 1 dòng, dán vào ô “Số hóa đơn” đầu tiên</span>
+        <button type="button" class="btn sm primary" data-tool-copy>${icon('copy', 's')} Copy 5 cột</button></div>
+      <div class="qd-bar tool-opts"><div class="seg" data-tool-money role="group" aria-label="Tổng tiền"><button type="button" data-v="inv" title="Tổng thanh toán của cả hóa đơn">Tổng tiền cả HĐ</button><button type="button" data-v="line" title="Thành tiền của từng dòng (đã gồm VAT)">Thành tiền từng dòng</button></div>
+        <label class="check"><input type="checkbox" data-tool-head> Kèm tiêu đề</label></div>
+      <div class="table-wrap qd-prev" data-tool-prev></div></div>`;
+  }
+  function bindTool(root, getInv) {
+    const pref = toolPref();
+    const keep = () => { try { localStorage.setItem(LS_TOOL, JSON.stringify(pref)); } catch (_) { } };
+    const show = c => c && typeof c === 'object' ? c.text : (typeof c === 'number' ? num(c) : String(c ?? ''));
+    const paint = () => {
+      root.querySelectorAll('[data-tool-money] [data-v]').forEach(b => b.classList.toggle('active', b.dataset.v === pref.money));
+      root.querySelector('[data-tool-head]').checked = pref.head;
+      const rows = toolCells(getInv(), Object.assign({}, pref, { head: false }));
+      root.querySelector('[data-tool-prev]').innerHTML = `<table class="t qd-grid"><thead><tr>${TOOL_LABELS.map((l, k) => `<th class="qd-colh">${l}${k === 2 || k === 3 ? ' <small>DDMMYY</small>' : ''}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, k) => { const v = show(c); return `<td class="${v === '' ? 'qd-miss' : ''} ${k === 4 ? 'num' : 'mono'}">${v === '' ? '—' : esc(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
+    };
+    root.querySelectorAll('[data-tool-money] [data-v]').forEach(b => b.onclick = () => { pref.money = b.dataset.v; keep(); paint(); });
+    root.querySelector('[data-tool-head]').onchange = e => { pref.head = e.target.checked; keep(); paint(); };
+    root.querySelector('[data-tool-copy]').onclick = async () => {
+      const inv = getInv();
+      if (!inv.invoiceNo) { VM.ui.toast('Chưa có số hóa đơn', 'warn'); return; }
+      const cells = toolCells(inv, pref), n = cells.length - (pref.head ? 1 : 0);
+      const ok = await VM.copyCells(cells);
+      const miss = (inv.lines || []).filter(l => (l.name || l.code) && (!l.lot || !l.expiry)).length;
+      if (ok) VM.ui.done(`Đã copy ${n} dòng cho file tool`, `HĐ ${inv.invoiceNo}${miss ? ` · ${miss} dòng thiếu lô / HSD` : ''} – dán vào ô “Số hóa đơn” đầu tiên`);
+      else VM.ui.toast('Trình duyệt chặn sao chép', 'bad');
+    };
+    paint();
+    return paint;
   }
 
   // ---------- Copy quyết toán cả ngày: 3 trường của mọi hóa đơn nhập trong 1 ngày ----------
@@ -88,7 +134,7 @@
     let cur = [];
     VM.ui.modal({
       title: 'Copy quyết toán trong ngày', ic: 'copy', size: 'lg',
-      sub: 'Ngày hàng về · SL hàng tổng đã về · Số hóa đơn của mọi hóa đơn trong ngày – dán một lần vào file quyết toán',
+      sub: 'SL hàng tổng đã về · Ngày hàng về · Số hóa đơn (đúng thứ tự cột file quyết toán) của mọi hóa đơn trong ngày – dán một lần',
       body: `<div class="qd-bar">
           <div class="qd-day"><button type="button" class="btn icon" id="qdPrev" aria-label="Ngày trước">${icon('chevl')}</button>
             <input class="input" type="date" id="qdDay" aria-label="Ngày">
@@ -127,9 +173,10 @@
           // Xem trước đúng như sẽ dán; cột / dòng NCC tô mờ để đối chiếu, không được copy
           const ncc = cur.map(i => `${i.supplier || ''}${i.book ? ' · ' + (BOOK[i.book] || i.book) : ''}`);
           const td = (c, r, k) => { const v = show(c), miss = v === ''; return `<td class="${miss ? 'qd-miss' : ''} ${o.head && (o.layout === 'rows' ? r === 0 : k === 0) ? 'qd-h' : ''} ${typeof c === 'number' ? 'num' : 'mono'}">${miss ? '—' : esc(v)}</td>`; };
-          q('#qdPrevT').innerHTML = `<div class="muted small qd-cap">${icon('eye', 's')} Sẽ dán ra như sau (ô tô mờ chỉ để đối chiếu, không copy)</div><table class="t qd-grid"><tbody>${o.layout === 'rows'
-            ? grid.map((r, ri) => `<tr>${r.map((c, k) => td(c, ri, k)).join('')}<td class="qd-ref">${o.head && ri === 0 ? 'NCC' : esc(ncc[ri - (o.head ? 1 : 0)])}</td></tr>`).join('')
-            : `<tr class="qd-ref-r">${o.head ? '<td class="qd-ref"></td>' : ''}${ncc.map(n => `<td class="qd-ref">${esc(n)}</td>`).join('')}</tr>` + grid.map((r, ri) => `<tr>${r.map((c, k) => td(c, ri, k)).join('')}</tr>`).join('')}</tbody></table>`;
+          // Tên 3 cột luôn hiện trên bảng xem trước (chữ xám, không copy) để biết ô nào là gì; chỉ copy kèm tiêu đề khi tick "Kèm tiêu đề"
+          q('#qdPrevT').innerHTML = `<div class="muted small qd-cap">${icon('eye', 's')} Sẽ dán ra như sau – thứ tự cột giống file quyết toán (tên cột xám và ô tô mờ chỉ để đối chiếu, không copy)</div><table class="t qd-grid">${o.layout === 'rows'
+            ? `<thead><tr>${QT_LABELS.map((l, k) => `<th class="qd-colh">${l}${k === QT_DATE ? ' <small>DDMMYY</small>' : ''}</th>`).join('')}<th class="qd-colh qd-ref">Nhà cung cấp · Sổ</th></tr></thead><tbody>` + grid.map((r, ri) => `<tr>${r.map((c, k) => td(c, ri, k)).join('')}<td class="qd-ref">${o.head && ri === 0 ? 'NCC' : esc(ncc[ri - (o.head ? 1 : 0)])}</td></tr>`).join('')
+            : `<tbody><tr class="qd-ref-r"><th class="qd-colh qd-ref"></th>${o.head ? '<td class="qd-ref"></td>' : ''}${ncc.map(n => `<td class="qd-ref">${esc(n)}</td>`).join('')}</tr>` + grid.map((r, ri) => `<tr><th class="qd-colh">${QT_LABELS[ri]}</th>${r.map((c, k) => td(c, ri, k)).join('')}</tr>`).join('')}</tbody></table>`;
         };
         segs.forEach(([s, k]) => el.querySelectorAll(s + ' [data-v]').forEach(b => b.onclick = () => { o[k] = b.dataset.v; if (k !== 'book') keepPref(); paint(); }));
         q('#qdDay').onchange = e => { if (e.target.value) { o.day = e.target.value; paint(); } };
@@ -144,7 +191,7 @@
           const ok = await VM.copyCells(cellsOf(cur));
           if (!ok) { VM.ui.toast('Trình duyệt chặn sao chép', 'bad'); return; }
           close();
-          VM.ui.done(`Đã copy quyết toán ${cur.length} hóa đơn`, `${o.by === 'recv' ? 'Hàng về' : 'Ghi sổ'} ngày ${VM.fmtDate(o.day)} · dán vào ô “Ngày hàng về” đầu tiên của file quyết toán`);
+          VM.ui.done(`Đã copy quyết toán ${cur.length} hóa đơn`, `${o.by === 'recv' ? 'Hàng về' : 'Ghi sổ'} ngày ${VM.fmtDate(o.day)} · dán vào ô “SL hàng tổng đã về” đầu tiên của file quyết toán`);
         };
         paint();
       },
@@ -241,7 +288,7 @@
     selected.forEach(id => { if (!list.some(i => i.id === id)) selected.delete(id); });
     const sel = list.filter(i => selected.has(i.id));
     $('#iBulk').innerHTML = sel.length ? `<span class="muted small i-bulk-n">Đã chọn <b>${sel.length}</b></span>
-      <button class="btn sm" id="bQt" title="Mỗi hóa đơn một dòng: ngày hàng về · SL tổng · số HĐ">${icon('copy', 's')} Copy quyết toán</button>
+      <button class="btn sm" id="bQt" title="Mỗi hóa đơn một dòng: SL tổng · ngày hàng về · số HĐ">${icon('copy', 's')} Copy quyết toán</button>
       <button class="btn sm" id="bPrint">${icon('printer', 's')} Phiếu bàn giao</button>
       ${sel.some(i => i.status === 'received') ? `<button class="btn primary sm" id="bHand">${icon('arrowr', 's')} Bàn giao NVD</button>` : ''}
       ${sel.some(i => i.status === 'handed') ? `<button class="btn tonal sm" id="bEnter">${icon('check', 's')} Đã nhập hệ thống</button>` : ''}` : '';
@@ -266,7 +313,7 @@
             <td class="num i-c-tot"><b>${i.total ? money(i.total) : '—'}</b>${i.tax ? `<div class="t-sub xd">VAT ${num(i.tax)}</div>` : ''}</td>
             <td class="i-c-nvd xd">${i.nvdReceiver ? `<div>${esc(i.nvdReceiver)}</div><div class="t-sub">${VM.fmtDT(i.nvdAt)}</div>` : '<span class="muted">—</span>'}</td>
             <td class="i-c-st">${VM.ui.pill(st.cls, st.label)}${st.step >= 0 ? `<div class="steps xd" style="margin-top:6px" title="Bước ${st.step}/3">${[1, 2, 3].map(k => `<i class="${st.step >= k ? 'on' : ''}"></i>`).join('')}</div>` : ''}</td>
-            <td class="i-c-act" data-stop><div class="actions">${nx ? `<button class="btn ${i.status === 'no_invoice' ? '' : 'tonal'} sm i-next" data-next="${i.id}" title="${nx.label}" aria-label="${nx.label}">${icon(nx.ic, 's')}<span class="lbl">${nx.label}</span></button>` : ''}${i.status !== 'cancelled' ? `<button class="btn ghost icon sm" data-qtrow="${i.id}" title="Copy 3 ô cho file quyết toán: ngày hàng về · SL tổng · số HĐ" aria-label="Copy cho file quyết toán">${icon('copy', 's')}</button>` : ''}<button class="btn ghost icon sm xd" data-open="${i.id}" aria-label="Chi tiết">${icon('chevr', 's')}</button></div></td></tr>`;
+            <td class="i-c-act" data-stop><div class="actions">${nx ? `<button class="btn ${i.status === 'no_invoice' ? '' : 'tonal'} sm i-next" data-next="${i.id}" title="${nx.label}" aria-label="${nx.label}">${icon(nx.ic, 's')}<span class="lbl">${nx.label}</span></button>` : ''}${i.status !== 'cancelled' ? `<button class="btn ghost icon sm" data-qtrow="${i.id}" title="Copy 3 ô cho file quyết toán: SL tổng · ngày hàng về · số HĐ" aria-label="Copy cho file quyết toán">${icon('copy', 's')}</button>` : ''}<button class="btn ghost icon sm xd" data-open="${i.id}" aria-label="Chi tiết">${icon('chevr', 's')}</button></div></td></tr>`;
         }).join('')}</tbody></table>`;
       $$('#iTable tr[data-id]').forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
       $$('#iTable [data-stop]').forEach(td => td.onclick = e => e.stopPropagation());
@@ -351,6 +398,40 @@
   }
 
   // ---------- editor ----------
+  // ---------- Khớp tên thuốc NCC ↔ danh mục: chip dưới ô tên hàng (08/12/2026) ----------
+  const prodById = id => S().products.find(p => p.id === id);
+  function matchChip(l, supplier) {
+    if (!String(l.name || '').trim()) return '';
+    const p = l.pid && prodById(l.pid);
+    if (p) return `<span class="mchip ok" title="Đã khớp với danh mục${l.pidBy === 'mem' ? ' (nhớ từ hóa đơn trước của NCC này)' : ''}">${icon('check', 's')}<b>${esc(p.name)}</b><span class="mono">${esc(p.code)}</span>${l.pidBy === 'mem' ? '<em>đã nhớ</em>' : ''}<button type="button" data-mt-pick title="Đổi mặt hàng">Đổi</button><button type="button" data-mt-clear aria-label="Bỏ khớp" title="Bỏ khớp">×</button></span>`;
+    const top = VM.store.matchName(l.name, supplier, 1).list[0];
+    if (top) return `<span class="mchip sug ${top.diff ? 'diff' : ''}" title="${top.diff ? 'Khác hàm lượng – kiểm tra kỹ' : 'Gợi ý theo tên + hàm lượng – bấm để xác nhận'}"><button type="button" data-mt-ok="${esc(top.p.id)}">${icon(top.diff ? 'alert' : 'link', 's')}≈ <b>${esc(top.p.name)}</b> <span>${Math.round(top.s * 100)}%</span>${top.diff ? ' · khác hàm lượng' : ''}</button><button type="button" data-mt-pick>Chọn khác</button></span>`;
+    return `<span class="mchip none"><button type="button" data-mt-pick>${icon('search', 's')} Chưa khớp danh mục – chọn</button></span>`;
+  }
+  function pickProduct(name, supplier, onPick) {
+    VM.ui.modal({
+      title: 'Khớp với mặt hàng trong danh mục', ic: 'link', size: 'lg', sub: `Tên trên hóa đơn: <b>${esc(name)}</b>`,
+      body: `<div class="input-icon">${icon('search')}<input class="input" id="mpQ" placeholder="Tìm theo tên / mã hàng / mã SAP" autocomplete="off"></div><div id="mpList" class="mp-list"></div>
+        <div class="muted small" style="margin-top:8px">Lựa chọn được <b>ghi nhớ</b> theo nhà cung cấp + tên trên hóa đơn: hóa đơn sau của cùng NCC tự khớp.</div>`,
+      foot: `<button class="btn" data-x>Đóng</button>`,
+      onMount(el, close) {
+        const q = el.querySelector('#mpQ'), box = el.querySelector('#mpList');
+        const draw = () => {
+          const t = q.value.trim();
+          const items = t ? VM.search(S().products, t, ['name', 'code', 'sap', p => `${p.name} ${p.strength || ''}`]).slice(0, 12).map(p => ({ p, s: VM.store.nameScore(name, p) }))
+            : VM.store.matchName(name, supplier, 10).list;
+          box.innerHTML = items.length ? items.map(({ p, s, diff }) => `<button type="button" class="mp-i" data-id="${esc(p.id)}"><span class="tag ${VM.store.CATEGORIES[p.category] ? p.category : 'other'}">${esc(VM.store.catOf(p).short)}</span><b>${esc(p.name)}</b>${p.strength ? `<span class="muted">${esc(p.strength)}</span>` : ''}<span class="mono muted">${esc(p.code)}</span><span class="mp-s ${diff ? 'diff' : ''}">${Math.round(s * 100)}%${diff ? ' · khác hàm lượng' : ''}</span></button>`).join('')
+            : `<div class="muted" style="padding:14px">Không tìm thấy – gõ tên khác, hoặc thêm thuốc vào danh mục trước (Khác → Danh mục chung).</div>`;
+          box.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { close(); onPick(b.dataset.id); });
+        };
+        q.oninput = VM.debounce(draw, 120);
+        q.onkeydown = e => { if (e.key === 'Enter') { const b = box.querySelector('[data-id]'); if (b) b.click(); } };
+        el.querySelector('[data-x]').onclick = () => close();
+        draw(); setTimeout(() => q.focus(), 30);
+      },
+    });
+  }
+
   const blankLine = () => ({ id: VM.uid('ln_'), code: '', name: '', country: '', lot: '', expiry: '', unit: '', qty: 1, price: 0, discount: 0, taxRate: 5 });
   function openEditor(id, opts = {}) {
     const src = id ? find(id) : null;
@@ -405,7 +486,7 @@
       title: bt ? `Đối chiếu đơn ${bt.pos}/${bt.of}` : src ? (opts.receiveInvoice ? 'Cập nhật hóa đơn đã nhận' : 'Sửa hóa đơn') : 'Ghi hóa đơn / hàng về',
       sub: bt ? `Quét hàng loạt · file <b>${esc(bt.file)}</b> · kiểm tra rồi lưu${bt.more ? ', app tự mở đơn tiếp theo' : ''}` : 'Các trường có <span class="req">*</span> là bắt buộc. Chi tiết dòng hàng là tùy chọn.', ic: 'file', size: 'xl', dismissable: false,
       onClose: () => { if (bt && !handled) bt.onCancel(); },
-      body: `${banner}${firstHtml}<div id="ivQT" class="${scanned ? '' : 'hidden'}"></div><fieldset class="form-grid lock-area" id="ivForm" ${scanned ? '' : 'disabled'}>
+      body: `${banner}${firstHtml}<div id="ivTool" class="hidden"></div><div id="ivQT" class="${scanned ? '' : 'hidden'}"></div><fieldset class="form-grid lock-area" id="ivForm" ${scanned ? '' : 'disabled'}>
           <div class="c12" style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
             <div class="seg" id="ivBook"><button type="button" data-b="OPD">${icon('cart', 's')} Ngoại trú (OPD)</button><button type="button" data-b="IPD">${icon('package', 's')} Nội trú (IPD)</button></div>
             <span class="book-note" id="ivBookNote" aria-live="polite"></span>
@@ -479,7 +560,7 @@
         const autoTot = () => { q('#ivTot').value = num(VM.parseNum(q('#ivSub').value) + VM.parseNum(q('#ivTax').value)); };
         q('#ivSub').oninput = autoTot; q('#ivTax').oninput = autoTot;
         const mstHint = () => { const t = cleanMst(q('#ivMst').value), k = supOf(t); q('#ivMstHint').textContent = t && !MST_RE.test(t) ? 'MST có 10 chữ số (chi nhánh: 10 số-3 số)' : k && VM.normalize(k) !== VM.normalize(q('#ivSup').value) ? 'MST này đã ghi cho: ' + k : ''; };
-        q('#ivSup').onchange = () => { const m = mstOf(q('#ivSup').value); if (m && !q('#ivMst').value.trim()) { q('#ivMst').value = m; d.sellerTax = m; } mstHint(); refresh(); };
+        q('#ivSup').onchange = () => { const m = mstOf(q('#ivSup').value); if (m && !q('#ivMst').value.trim()) { q('#ivMst').value = m; d.sellerTax = m; } mstHint(); if (detail) drawLines(); else refresh(); };
         q('#ivMst').onchange = () => { const t = cleanMst(q('#ivMst').value); q('#ivMst').value = t; d.sellerTax = t; const k = supOf(t); if (k && !q('#ivSup').value.trim()) q('#ivSup').value = k; mstHint(); refresh(); };
         q('#ivMst').oninput = () => { d.sellerTax = cleanMst(q('#ivMst').value); mstHint(); };
         mstHint();
@@ -492,12 +573,35 @@
           bindQt(box, curInv);
         };
         q('[name="receivedAt"]').onchange = drawQt; q('#ivQty').oninput = drawQt;
+        // 5 trường cho file tool: hiện khi đã có số HĐ (quét XML / OCR / mã QR / gõ) – cập nhật theo từng thay đổi
+        const curTool = () => ({ invoiceNo: noInv ? '' : q('#ivNo').value.trim(), invoiceDate: q('[name="invoiceDate"]').value, lines: detail ? d.lines : [], total: detail ? d.total : VM.parseNum(q('#ivTot').value) });
+        let paintTool = null;
+        const drawTool = () => {
+          const box = q('#ivTool'); if (!box) return;
+          const on = !noInv && !q('#ivForm').disabled && !!q('#ivNo').value.trim();
+          box.classList.toggle('hidden', !on);
+          if (!on) return;
+          if (!paintTool) { box.innerHTML = toolHtml(); paintTool = bindTool(box, curTool); } else paintTool();
+        };
+        q('[name="invoiceDate"]').addEventListener('change', () => drawTool());
+        q('#ivTot').addEventListener('input', () => drawTool());
 
+        // Khớp tên thuốc: áp lựa chọn đã nhớ (cùng NCC + cùng tên trên HĐ) trước khi vẽ
+        const autoMatch = () => { const sup = q('#ivSup').value.trim(); d.lines.forEach(l => { if (l.pid || l.pidBy === 'none' || !l.name) return; const m = VM.store.matchName(l.name, sup, 0).remembered; if (m) { l.pid = m.id; l.pidBy = 'mem'; } }); };
+        const bindChip = (tr, l) => {
+          const box = tr.querySelector('[data-mt]'); if (!box) return;
+          const sup = () => q('#ivSup').value.trim();
+          const redraw = () => { box.innerHTML = matchChip(l, sup()); bindChip(tr, l); };
+          const ok = box.querySelector('[data-mt-ok]'); if (ok) ok.onclick = () => { l.pid = ok.dataset.mtOk; l.pidBy = 'user'; redraw(); };
+          const pk = box.querySelector('[data-mt-pick]'); if (pk) pk.onclick = () => pickProduct(l.name, sup(), id => { l.pid = id; l.pidBy = 'user'; redraw(); });
+          const cl = box.querySelector('[data-mt-clear]'); if (cl) cl.onclick = () => { delete l.pid; l.pidBy = 'none'; redraw(); };
+        };
         function drawLines() {
+          autoMatch();
           q('#lnBody').innerHTML = d.lines.map((l, k) => `<tr data-i="${k}">
             <td class="muted">${k + 1}</td>
             <td><input class="input mono" data-k="code" list="ivCodes" value="${v(l.code)}" style="width:96px"></td>
-            <td><input class="input" data-k="name" value="${v(l.name)}"></td>
+            <td><input class="input" data-k="name" value="${v(l.name)}"><div class="mt" data-mt>${matchChip(l, q('#ivSup').value.trim())}</div></td>
             <td><input class="input mono" data-k="lot" value="${v(l.lot)}" style="width:92px"></td>
             <td><input class="input" type="date" data-k="expiry" value="${v(l.expiry)}" style="width:140px"></td>
             <td><input class="input" data-k="unit" value="${v(l.unit)}" style="width:70px"></td>
@@ -523,6 +627,8 @@
               };
               inp.onkeydown = e => { if (e.key === 'Enter' && +tr.dataset.i === d.lines.length - 1 && k !== 'code') { e.preventDefault(); d.lines.push(blankLine()); drawLines(); el.querySelector(`#lnBody tr:last-child [data-k="code"]`).focus(); } };
             });
+            bindChip(tr, l);
+            tr.querySelector('[data-k="name"]').addEventListener('change', () => { if (l.pidBy !== 'user') { delete l.pid; delete l.pidBy; } const box = tr.querySelector('[data-mt]'); box.innerHTML = matchChip(l, q('#ivSup').value.trim()); bindChip(tr, l); });
             tr.querySelector('[data-del]').onclick = () => { d.lines.splice(+tr.dataset.i, 1); if (!d.lines.length) d.lines.push(blankLine()); drawLines(); };
           });
           refresh();
@@ -533,7 +639,7 @@
             el.querySelectorAll('#lnBody tr').forEach(tr => { const a = tr.querySelector('[data-amt]'); if (a) a.textContent = num(d.lines[+tr.dataset.i].amount || 0); });
             q('#ivTaxSum').innerHTML = d.lines.some(l => l.name) ? taxSumHtml(d) : '';
           }
-          drawQt();
+          drawQt(); drawTool();
           const probe = Object.assign({}, d, { supplier: q('#ivSup').value.trim(), sellerTax: cleanMst(q('#ivMst').value), invoiceNo: q('#ivNo').value.trim(), lines: detail ? d.lines : [] });
           autoBookSoon();
           q('#ivWarn').innerHTML = warnings(probe, noInv).map(w => `<div class="alert ${w.lvl}" style="margin-top:8px">${icon('alert', 's')}<span>${w.text}</span></div>`).join('');
@@ -675,14 +781,14 @@
     const i = find(id), st = IS[i.status], nx = NEXT[i.status];
     VM.ui.modal({
       title: `${i.supplier}`, sub: `${VM.ui.pill(st.cls, st.label)} · ${BOOK[i.book]} · HĐ <span class="mono">${esc(i.invoiceNo || '—')}</span>`, ic: 'file', size: 'xl',
-      body: `${i.status !== 'cancelled' ? qtHtml(qtVals(i)) : ''}<div class="form-grid"><div class="c8">
+      body: `${i.status !== 'cancelled' ? qtHtml(qtVals(i)) : ''}${i.status !== 'cancelled' && i.invoiceNo ? `<div id="dtTool">${toolHtml()}</div>` : ''}<div class="form-grid"><div class="c8">
           <dl class="kv"><dt>Sổ</dt><dd>${esc(BOOK[i.book] || i.book)}${i.bookSrc === 'qt' && i.qtRef ? ` <span class="muted small">· theo file quyết toán ${esc(i.qtRef.file)}${i.qtRef.sheet ? ' / ' + esc(i.qtRef.sheet) : ''}</span>` : i.bookSrc === 'manual' ? ' <span class="muted small">· dược sĩ chọn</span>' : ''}</dd><dt>Ngày hàng về</dt><dd>${VM.fmtDate(i.receivedAt)}</dd><dt>Mã số thuế NCC</dt><dd class="mono">${esc(i.sellerTax || '—')}</dd><dt>Số HĐ · Ngày HĐ</dt><dd><span class="mono">${esc(i.invoiceNo || '—')}</span> · ${VM.fmtDate(i.invoiceDate) || '—'}</dd>
           <dt>Mã tra cứu</dt><dd class="mono">${esc(i.refNo || '—')}</dd><dt>PR · PO</dt><dd class="mono">${esc(i.prNo || '—')} · ${esc(i.poNo || '—')}</dd>
           <dt>Người nhận hàng</dt><dd>${esc(i.receivedBy || '—')}${i.pharmacyReceiver ? ' · nhà thuốc: ' + esc(i.pharmacyReceiver) : ''}</dd>
           <dt>NVD nhận HĐ</dt><dd>${esc(i.nvdReceiver || '—')}${i.nvdAt ? ' · ' + VM.fmtDT(i.nvdAt) : ''}</dd>${i.grNo ? `<dt>Số CT nhập</dt><dd class="mono">${esc(i.grNo)}</dd>` : ''}
           <dt>Số mặt hàng · SL tổng</dt><dd>${num(i.itemCount || 0)} · ${num(invQty(i))}</dd><dt>Tổng thanh toán</dt><dd style="color:var(--primary-700);font-size:16px">${money(i.total)}</dd>${i.note ? `<dt>Ghi chú</dt><dd>${esc(i.note)}</dd>` : ''}</dl>
           ${(i.lines || []).length ? `<div class="table-wrap" style="margin-top:16px;border:1px solid var(--line);border-radius:12px"><table class="t"><thead><tr><th>#</th><th>Tên hàng</th><th>Lô · HSD</th><th>ĐVT</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">VAT</th><th class="num">Thành tiền</th></tr></thead><tbody>
-            ${i.lines.map((l, k) => `<tr><td>${k + 1}</td><td><div class="t-title">${esc(l.name)}</div><div class="t-sub mono">${esc(l.code)}</div></td><td><span class="mono">${esc(l.lot || '—')}</span><div class="t-sub">${VM.fmtDate(l.expiry)}</div></td><td>${esc(l.unit)}</td><td class="num">${num(l.qty)}</td><td class="num">${num(l.price)}${l.discount ? `<div class="t-sub">CK ${l.discount}%</div>` : ''}</td><td class="num">${l.taxRate}%</td><td class="num strong">${num(l.amount)}</td></tr>`).join('')}</tbody></table></div>${taxSumHtml(i)}` : ''}
+            ${i.lines.map((l, k) => `<tr><td>${k + 1}</td><td><div class="t-title">${esc(l.name)}</div><div class="t-sub mono">${esc(l.code)}</div>${l.pid && prodById(l.pid) ? `<div class="t-sub" style="color:var(--success)">${icon('check', 's')} ${esc(prodById(l.pid).name)} · <span class="mono">${esc(prodById(l.pid).code)}</span></div>` : ''}</td><td><span class="mono">${esc(l.lot || '—')}</span><div class="t-sub">${VM.fmtDate(l.expiry)}</div></td><td>${esc(l.unit)}</td><td class="num">${num(l.qty)}</td><td class="num">${num(l.price)}${l.discount ? `<div class="t-sub">CK ${l.discount}%</div>` : ''}</td><td class="num">${l.taxRate}%</td><td class="num strong">${num(l.amount)}</td></tr>`).join('')}</tbody></table></div>${taxSumHtml(i)}` : ''}
         </div>
         <div class="c4"><div class="label-t" style="margin-bottom:10px">Lịch sử</div><ul class="timeline">${(i.history || []).map(h => `<li class="on"><span class="tdot">${icon('check')}</span><b>${esc(h.action)}</b><small>${esc(h.by)} · ${VM.fmtDT(h.at)}</small></li>`).join('')}
           ${nx ? `<li class="cur"><span class="tdot"></span><b>Tiếp theo: ${nx.label}</b></li>` : ''}</ul></div></div>`,
@@ -694,6 +800,7 @@
         const b = s => el.querySelector(s);
         b('[data-print]').onclick = () => printHandover([i]);
         bindQt(el, () => i);
+        if (b('#dtTool')) bindTool(b('#dtTool'), () => i);
         if (b('[data-edit]')) b('[data-edit]').onclick = () => { close(); openEditor(i.id); };
         if (b('[data-next]')) b('[data-next]').onclick = () => { close(); advance(i.id); };
         if (b('[data-cancel]')) b('[data-cancel]').onclick = async () => {
@@ -735,7 +842,7 @@
   }
   function exportXls(list = filtered(), r) {
     VM.xlsx.exportXlsx({
-      'Quyết toán': [[...QT_LABELS, 'Nhà cung cấp', 'Mã số thuế', 'Sổ', 'Tổng tiền'], ...list.filter(i => i.status !== 'cancelled').map(i => { const v = qtVals(i); return [v[0], v[1] === '' ? '' : v[1], v[2], i.supplier, i.sellerTax || '', i.book, i.total || '']; })],
+      'Quyết toán': [[...QT_LABELS, 'Nhà cung cấp', 'Mã số thuế', 'Sổ', 'Tổng tiền'], ...list.filter(i => i.status !== 'cancelled').map(i => { const v = qtVals(i); return [v[0], v[1], v[2], i.supplier, i.sellerTax || '', i.book, i.total || '']; })],
       'Sổ hóa đơn': [['Sổ', 'Ngày hàng về', 'Nhà cung cấp', 'Mã số thuế', 'Ký hiệu HĐ', 'Số HĐ', 'Ngày HĐ', 'Mã tra cứu', 'Số PR', 'Số PO', 'Số mặt hàng', 'SL hàng tổng đã về', 'Tiền hàng', 'Thuế GTGT', 'Tổng tiền', 'Người nhận hàng', 'Nhà thuốc nhận', 'NVD nhận', 'Thời gian bàn giao', 'Số CT nhập', 'Trạng thái', 'Ghi chú'],
         ...list.map(i => [BOOK[i.book], VM.fmtDate(i.receivedAt), i.supplier, i.sellerTax || '', i.invoiceSymbol || '', i.invoiceNo, VM.fmtDate(i.invoiceDate), i.refNo, i.prNo, i.poNo, i.itemCount, invQty(i) || '', i.subtotal, i.tax, i.total, i.receivedBy, i.pharmacyReceiver, i.nvdReceiver, VM.fmtDT(i.nvdAt), i.grNo || '', IS[i.status].label, i.note])],
       'Chi tiết dòng hàng': [['Nhà cung cấp', 'Số HĐ', 'Mã hàng', 'Tên hàng', 'Số lô', 'Hạn dùng', 'ĐVT', 'Số lượng', 'Đơn giá', 'CK %', 'Thuế suất %', 'Thành tiền'],
@@ -1057,8 +1164,8 @@
       { el: '#iNew', title: 'Ghi tay', text: 'Phím <kbd>N</kbd>. Bước đầu luôn là <b>quét mã QR trên hóa đơn hoặc gõ số hóa đơn</b> – app kiểm tra trùng ngay, sau đó mới mở các ô khác.' },
       { el: '#iKpis', title: 'Việc cần làm', text: 'Hàng về chưa có HĐ · chờ bàn giao NVD · chờ nhập hệ thống. Bấm vào ô để lọc nhanh.' },
       { el: '#iTabs', title: 'Trạng thái hóa đơn', text: 'Hàng về → nhận HĐ → bàn giao NVD → nhập hệ thống.' },
-      { el: '#iTable [data-next], #iTable', title: 'Chuyển bước tiếp theo', text: 'Nút trên mỗi dòng đưa hóa đơn sang bước kế tiếp. Nút copy bên cạnh copy 3 ô cho file quyết toán: ngày hàng về · SL tổng · số HĐ.' },
-      { el: '#iDay', title: 'Copy quyết toán cả ngày', text: 'Phím <kbd>Q</kbd>. Copy một lần 3 trường <b>Ngày hàng về · SL tổng · Số HĐ</b> của mọi hóa đơn trong ngày, rồi dán vào file quyết toán. Có xem trước, đổi ngày bằng ‹ ›.' },
+      { el: '#iTable [data-next], #iTable', title: 'Chuyển bước tiếp theo', text: 'Nút trên mỗi dòng đưa hóa đơn sang bước kế tiếp. Nút copy bên cạnh copy 3 ô cho file quyết toán: SL tổng · ngày hàng về · số HĐ.' },
+      { el: '#iDay', title: 'Copy quyết toán cả ngày', text: 'Phím <kbd>Q</kbd>. Copy một lần 3 trường <b>SL tổng · Ngày hàng về · Số HĐ</b> của mọi hóa đơn trong ngày, rồi dán vào file quyết toán. Có xem trước, đổi ngày bằng ‹ ›.' },
       { el: '#iXls', title: 'In & xuất Excel', text: 'In sổ, phiếu bàn giao hoặc xuất Excel (sheet đầu là “Quyết toán”).' },
     ],
     // Không có mục con trên rèm: Sổ hóa đơn không dùng rèm (bỏ theo yêu cầu khoa 19/11/2026). #/invoices/scan|new|qt|<tab> vẫn mở được.

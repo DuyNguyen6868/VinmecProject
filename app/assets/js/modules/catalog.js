@@ -40,7 +40,8 @@
     if (!n) return null;
     if (MAP[n]) return MAP[n];
     if (/chuavat|chuathue|withoutvat|truocthue|noitru|inpatient|tilevat|tylevat|thuesuat|vatrate|ghichu|^note/.test(n)) return null;
-    if (/^(maoh|ohcode|mathuoc|mahang)/.test(n)) return 'code';
+    if (/^(materialnumberinsap|masap)/.test(n)) return 'sap';   // file hợp nhất: cột Mã SAP (từ file mã SAP ↔ OH)
+    if (/^(maoh|ohcode|mathuoc|mahang|oldmaterialnumberoh)/.test(n)) return 'code';
     if (/^(tenthuoc|tenhang|nameofproduct|productname)/.test(n)) return 'name';
     if (/^(donvitinh|dvt)/.test(n)) return 'u1';
     if (/^(gia|price)/.test(n) && /gomvat|cavat|cothue|sauthue|withvat|inclvat|ngoaitru|outpatient|giaban/.test(n)) return 'p1';
@@ -59,11 +60,7 @@
   }
   // Nhóm theo tiền tố mã OH của khoa (VD AA.02.01.01.0032): AA thuốc, AC TPCN, AE vật tư, AD dược mỹ phẩm + AG hàng khác → Khác.
   // Tiền tố lạ / mã không theo dạng này → '' (dùng nhóm chọn trong hộp nhập).
-  const CODE_CAT = { AA: 'otc', AC: 'supp', AE: 'device', AD: 'other', AG: 'other' };
-  function catFromCode(code) {
-    const m = /^\s*([A-Z]{2})\.\d/i.exec(String(code ?? ''));
-    return (m && CODE_CAT[m[1].toUpperCase()]) || '';
-  }
+  const catFromCode = code => VM.store.catFromCode(code);
   const storeLabel = code => code === 'Y001' ? 'Kho Nhà thuốc' : code === 'Y003' ? 'Kho nội trú' : VM.store.storeName(code);
   function storeFrom(v) {
     const raw = String(v || '').trim(), n = VM.normalize(raw).replace(/\s+/g, '');
@@ -93,8 +90,8 @@
     if (arg === 'alert') { f.state = 'alert'; f.cat = ''; f.q = ''; }
     if (!T() && f.state === 'alert') f.state = 'active';
     // Ẩn nút File mẫu + Xuất Excel (30/11/2026, yêu cầu của khoa: định dạng file danh mục sẽ khác). Hàm exportXls / HEAD / SAMPLE vẫn giữ để bật lại.
-    top.innerHTML = `<input type="file" id="impFile" accept=".xlsx,.csv" hidden>
-      <button class="btn hide-m" id="impBtn">${icon('upload')}<span class="label">Nhập Excel</span></button>
+    // 08/12/2026: nút Nhập Excel chuyển sang Khác → Danh mục chung (1 file hợp nhất cho Bán lẻ + Sổ vay)
+    top.innerHTML = `<button class="btn ghost hide-m" id="impBtn" title="Nhập / tải danh mục: Khác → Danh mục chung">${icon('layers')}<span class="label">Danh mục chung</span></button>
       <button class="btn primary" id="addBtn" ${head() ? '' : `disabled title="${esc(ONLY_HEAD)}"`}>${icon('plus')}<span class="label">Thêm mặt hàng</span></button>`;
     view.innerHTML = `<div class="card ct-card">
         <div class="toolbar">
@@ -112,8 +109,7 @@
       onCat: k => { f.cat = k; draw(); },
     });
     $('#addBtn').onclick = () => openEditor();
-    $('#impBtn').onclick = () => $('#impFile').click();
-    $('#impFile').onchange = e => { const file = e.target.files[0]; e.target.value = ''; if (file) importFile(file); };
+    $('#impBtn').onclick = () => VM.ui.go('master');
     draw();
   }
 
@@ -229,10 +225,16 @@
   }
 
   // Form thêm / sửa: 10 trường như file mẫu; mã SAP, mã vạch, quy đổi ĐVT… gom trong "Thông tin thêm"
-  function openEditor(id) {
+  // pre (08/12/2026, Khác → Danh mục chung → Thêm 1 thuốc): điền sẵn { code, sap, name, unit, price, category } cho thuốc mới
+  function preset(pre) {
+    if (!pre) return null;
+    return { code: pre.code || '', sap: pre.sap || '', gtin: '', name: pre.name || '', strength: '', ingredient: '', category: pre.category || catFromCode(pre.code) || 'otc', group: '', store: 'Y001',
+      units: [{ name: pre.unit || 'Viên', factor: 1, price: pre.price || '' }], defaultUnit: '', stock: '', minStock: 10, lot: '', expiry: '', active: true, image: '' };
+  }
+  function openEditor(id, pre) {
     const p = id ? VM.store.product(id) : null, lock = !head();
     if (!p && lock) { VM.ui.toast(ONLY_HEAD, 'warn'); return; }
-    const d = p || { code: '', sap: '', gtin: '', name: '', strength: '', ingredient: '', category: f.cat || 'otc', group: '', store: 'Y001', units: [{ name: 'Viên', factor: 1, price: '' }], defaultUnit: '', stock: '', minStock: 10, lot: '', expiry: '', active: true, image: '' };
+    const d = p || preset(pre) || { code: '', sap: '', gtin: '', name: '', strength: '', ingredient: '', category: f.cat || 'otc', group: '', store: 'Y001', units: [{ name: 'Viên', factor: 1, price: '' }], defaultUnit: '', stock: '', minStock: 10, lot: '', expiry: '', active: true, image: '' };
     const us = sortUnits(d.units), main = us[0], extra = us.slice(1);
     VM.ui.modal({
       title: p ? 'Sửa mặt hàng' : 'Thêm mặt hàng', sub: p ? `<span class="mono">${esc(p.code)}</span> · cập nhật lần cuối ${VM.fmtDT(p.updatedAt)}` : 'Điền 10 thông tin giống file Excel mẫu. Dấu <span class="req">*</span> là bắt buộc.', ic: 'package', size: 'lg',
@@ -433,6 +435,11 @@
   async function importFile(file) {
     let rows;
     try { rows = await VM.xlsx.readTable(file); } catch (e) { VM.ui.toast(e.message, 'bad', 6000); return; }
+    return importRows(rows, file, {});
+  }
+  /** Nhập bảng (đã đọc) vào Danh mục hàng – dùng chung cho Khác → Danh mục chung.
+      opt.pricedOnly: thuốc MỚI không có giá thì bỏ qua (không báo lỗi) – file hợp nhất có cả thuốc chỉ dùng cho Sổ vay. opt.onDone(n) sau khi nhập xong. */
+  async function importRows(rows, file, opt0 = {}) {
     if (rows.length < 2) { VM.ui.toast('File không có dữ liệu', 'warn'); return; }
     // Dòng tiêu đề: dòng đầu tiên (trong 15 dòng đầu) có cả cột mã và cột tên – file của khoa có thể có dòng tên bảng phía trên
     let hi = -1, keys = [];
@@ -456,6 +463,9 @@
       if (!k) return;
       if (seenCode.has(k)) x.errs.push(`mã lặp lại (đã có ở dòng ${seenCode.get(k)})`); else seenCode.set(k, x.line);
     });
+    // File hợp nhất: thuốc mới chưa có giá = thuốc chỉ dùng ở Sổ vay → không đưa vào Danh mục hàng bán lẻ, không coi là lỗi
+    const noPrice = opt0.pricedOnly ? parsed.filter(x => !x.exists && x.errs.length && x.errs.every(e => e === 'thiếu giá' || e === 'thiếu ĐVT')) : [];
+    if (noPrice.length) { const np = new Set(noPrice); for (let i = parsed.length - 1; i >= 0; i--) if (np.has(parsed[i])) parsed.splice(i, 1); }
     if (!head()) parsed.forEach(x => { if (!x.exists) x.errs.unshift('mã mới – chỉ Trưởng khoa được thêm thuốc mới'); });
     const ok = parsed.filter(x => !x.errs.length), bad = parsed.filter(x => x.errs.length);
     // Thuốc mới không có ô Nhóm: lấy nhóm theo mã OH; mã không theo dạng đó mới dùng ô chọn nhóm. Thuốc đã có giữ nhóm cũ.
@@ -463,8 +473,8 @@
     const newNoCat = noCat && ok.some(x => !fixedCat(x)), byCode = ok.filter(x => !x.cat && !x.exists && x.codeCat);
     const catTag = (x, c) => fixedCat(x) ? `<span class="tag ${c}">${esc(CAT[c].short)}</span>` : `<span class="tag ${c}" data-defcat>${esc(CAT[c].short)}</span>`;
     VM.ui.modal({
-      title: 'Xem trước dữ liệu nhập', sub: esc(file.name), ic: 'upload', size: 'xl',
-      body: `<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="card kpi"><div class="kpi-ic">${icon('plus')}</div><div><span>Thêm mới</span><strong>${ok.filter(x => !x.exists).length}</strong></div></div><div class="card kpi"><div class="kpi-ic info">${icon('refresh')}</div><div><span>Cập nhật theo mã</span><strong>${ok.filter(x => x.exists).length}</strong></div></div><div class="card kpi"><div class="kpi-ic ${bad.length ? 'danger' : ''}">${icon('alert')}</div><div><span>Lỗi – bỏ qua</span><strong style="color:${bad.length ? 'var(--danger)' : 'inherit'}">${bad.length}</strong></div></div></div>
+      title: 'Xem trước dữ liệu nhập', sub: esc(file.name) + (opt0.pricedOnly ? ' · Danh mục hàng bán lẻ' : ''), ic: 'upload', size: 'xl',
+      body: `${noPrice.length ? `<div class="alert info" style="margin-bottom:12px">${icon('info', 's')}<span><b>${VM.num(noPrice.length)}</b> thuốc mới chưa có giá bán – không đưa vào Danh mục hàng bán lẻ (vẫn có trong Danh mục thuốc vay).</span></div>` : ''}<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="card kpi"><div class="kpi-ic">${icon('plus')}</div><div><span>Thêm mới</span><strong>${ok.filter(x => !x.exists).length}</strong></div></div><div class="card kpi"><div class="kpi-ic info">${icon('refresh')}</div><div><span>Cập nhật theo mã</span><strong>${ok.filter(x => x.exists).length}</strong></div></div><div class="card kpi"><div class="kpi-ic ${bad.length ? 'danger' : ''}">${icon('alert')}</div><div><span>Lỗi – bỏ qua</span><strong style="color:${bad.length ? 'var(--danger)' : 'inherit'}">${bad.length}</strong></div></div></div>
         ${bad.length ? `<div class="alert bad" style="margin-bottom:12px">${icon('alert', 's')}<div>${bad.slice(0, 8).map(x => `Dòng ${x.line}: ${esc(x.errs.join(', '))}`).join('<br>')}${bad.length > 8 ? '<br>…' : ''}</div></div>` : ''}
         ${ok.length ? `<div class="table-wrap imp-prev"><table class="t"><thead><tr><th></th><th>Mã hàng</th><th>Tên hàng</th><th>Nhóm</th><th>Hàm lượng</th><th>Kho</th><th>ĐVT</th><th class="num">Giá bán</th><th class="num">Tồn</th><th>HSD</th><th>Số lô</th></tr></thead><tbody>
           ${ok.slice(0, 12).map(x => { const c = fixedCat(x) || (noCat ? 'otc' : 'other'), u = x.units[0]; return `<tr><td>${x.exists ? VM.ui.pill('info', 'Cập nhật', 'refresh') : VM.ui.pill('ok', 'Mới', 'plus')}</td><td class="mono">${esc(x.o.code)}</td><td><b>${esc(x.o.name)}</b></td><td>${catTag(x, c)}</td><td>${esc(x.o.strength ?? (x.exists && x.exists.strength) ?? '')}</td><td>${esc(storeLabel(storeFrom(x.o.store) || (x.exists && x.exists.store) || 'Y001'))}</td><td>${esc(u.name)}</td><td class="num">${money(u.price)}</td><td class="num">${x.stock === undefined ? '<span class="muted">giữ nguyên</span>' : num(x.stock)}</td><td>${VM.fmtDate(x.expiry)}</td><td class="mono">${esc(x.o.lot ?? '')}</td></tr>`; }).join('')}
@@ -523,13 +533,14 @@
             if ((withStock || !exists) && stock !== undefined) p.stock = stock;
           });
           VM.store.log('Nhập Excel danh mục', 'Danh mục', `${file.name}: ${ok.length} dòng, ${bad.length} lỗi${head() ? '' : ' (chỉ tồn / lô / HSD)'}`);
-          VM.store.save('import'); close(); draw(); VM.ui.done('Nhập danh mục thành công', `${ok.length} mặt hàng`);
+          VM.store.save('import'); close(); if ($('#cTable')) draw(); VM.ui.done('Nhập danh mục thành công', `${ok.length} mặt hàng`);
+          if (opt0.onDone) opt0.onDone(ok.length);
         };
       },
     });
   }
 
-  VM.catalog = { openEditor, removeProducts, catFrom, catFromCode, storeFrom, parseRow, HEAD };
+  VM.catalog = { openEditor, removeProducts, catFrom, catFromCode, storeFrom, parseRow, HEAD, importRows, headKey, exportRows: () => [[...HEAD, ...EXTRA], ...S().products.map(toRow)] };
   VM.ui.register({ id: 'catalog', title: 'Danh mục hàng', group: 'retail', icon: 'package', perm: 'catalog', render, detail: true,
     badge: () => { const n = S().products.filter(p => p.active && VM.store.productIssue(p) && VM.store.productIssue(p).level === 'bad').length; return { n, title: n + ' mặt hàng hết hàng/hết hạn' }; },
     tour: () => [

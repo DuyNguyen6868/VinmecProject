@@ -12,7 +12,9 @@
   const keyOf = c => String(c || '').trim().toLowerCase();
 
   // ---------- đọc file ----------
+  // Cột "Mã SAP" (file hợp nhất ở Khác → Danh mục chung, 08/12/2026) phải xét TRƯỚC "Mã thuốc" vì mẫu tìm mã chung cũng khớp "mã sap".
   const COLS = [
+    ['sap', /^ma sap|^material number in sap|^so sap\b/],
     ['code', /^ma thuoc|^ma hang|^ma sap|^ma oh|^ma vt|^ma vat tu|^item ?code|^material|^ma$/],
     ['name', /^ten thuoc|^ten hang|^ten vt|^ten vat tu|^item ?name|^ten$/],
     ['unit', /^dvt\b|^don vi|^d v t\b/],
@@ -21,6 +23,7 @@
     for (let r = 0; r < Math.min(rows.length, 15); r++) {
       const map = {};
       (rows[r] || []).forEach((h, c) => { const w = words(h); const k = w && (COLS.find(([, re]) => re.test(w)) || [])[0]; if (k && map[k] === undefined) map[k] = c; });
+      if (map.code === undefined && map.sap !== undefined) { map.code = map.sap; delete map.sap; } // file chỉ có Mã SAP
       if (map.code !== undefined && map.name !== undefined) return { r, map };
     }
     return null;
@@ -37,6 +40,7 @@
     rows.slice(h.r + 1).forEach((row, k) => {
       const line = row.line || h.r + k + 2;
       const code = cell(row[h.map.code]).replace(/\.0+$/, ''), name = cell(row[h.map.name]), unit = h.map.unit === undefined ? '' : cell(row[h.map.unit]);
+      const sap = h.map.sap === undefined ? '' : cell(row[h.map.sap]).replace(/\.0+$/, '');
       if (!code && !name && !unit) return; // dòng trống
       if (!code) return errors.push({ line, msg: `Thiếu mã thuốc (${name || '—'})` });
       if (!name) return errors.push({ line, msg: `Mã ${code}: thiếu tên thuốc` });
@@ -45,9 +49,9 @@
       if (seen.has(kk)) return errors.push({ line, msg: `Mã ${code} trùng dòng ${seen.get(kk)} – giữ dòng đầu` });
       seen.set(kk, line);
       if (!unit) noUnit++;
-      out.push([code, name, unit.slice(0, 30)]);
+      out.push(sap && sap !== code ? [code, name, unit.slice(0, 30), sap.slice(0, 40)] : [code, name, unit.slice(0, 30)]);
     });
-    return { rows: out, errors, noUnit, ignored, hasUnit: h.map.unit !== undefined };
+    return { rows: out, errors, noUnit, ignored, hasUnit: h.map.unit !== undefined, hasSap: h.map.sap !== undefined };
   }
   /** Đọc file → sheet đầu tiên có tiêu đề Mã thuốc / Tên thuốc: { file, sheet, rows, errors, noUnit, ignored, error } */
   async function readFile(file) {
@@ -78,6 +82,32 @@
     VM.store.save('loancat');
     return x.rows.length;
   }
+  /** Thêm / sửa 1 thuốc lẻ (Khác → Danh mục chung, 08/12/2026) mà không cần tải lại cả file.
+      Ghi vào phần cuối của danh mục đang dùng (cùng `at` để idx() vẫn coi là 1 file); phần đầy thì mở phần mới. Mã đã có → thay dòng đó.
+      → 'added' | 'updated' */
+  function addOne(r) {
+    const s = S(), code = cell(r.code), name = cell(r.name), unit = cell(r.unit).slice(0, 30), sap = cell(r.sap).slice(0, 40);
+    if (!code || !name) throw new Error('Cần mã thuốc và tên thuốc');
+    const row = sap && sap !== code ? [code, name, unit, sap] : [code, name, unit];
+    const by = (VM.store.currentUser() || {}).name || '';
+    const recs = (s.loanCatalog || []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)) || (a.part || 0) - (b.part || 0));
+    const at = recs.length ? recs[0].at : '';
+    const mine = recs.filter(x => x.at === at).sort((a, b) => (a.part || 0) - (b.part || 0));
+    let how = 'added';
+    for (const rec of mine) { const i = (rec.rows || []).findIndex(x => Array.isArray(x) && keyOf(x[0]) === keyOf(code)); if (i >= 0) { rec.rows[i] = row; how = 'updated'; break; } }
+    if (how === 'added') {
+      const last = mine[mine.length - 1];
+      if (last && JSON.stringify(last.rows).length + JSON.stringify(row).length < PART_BYTES) last.rows.push(row);
+      else {
+        const p = last ? (last.part || mine.length) + 1 : 1, stamp = last ? String(last.id).replace(/_\d+$/, '') : 'lc_' + Date.now().toString(36);
+        s.loanCatalog = s.loanCatalog || [];
+        s.loanCatalog.push({ id: `${stamp}_${p}`, file: last ? last.file : 'Thêm tay', sheet: last ? last.sheet : '', part: p, at: at || VM.iso(), by, rows: [row] });
+      }
+    }
+    VM.store.log(how === 'added' ? 'Thêm thuốc vào danh mục thuốc vay' : 'Sửa thuốc trong danh mục thuốc vay', 'Danh mục chung', `${code} · ${name}${unit ? ' · ' + unit : ''}${sap && sap !== code ? ' · SAP ' + sap : ''}`, code);
+    VM.store.save('loancat');
+    return how;
+  }
   function remove() {
     const old = info(); if (!old) return;
     S().loanCatalog = [];
@@ -97,7 +127,8 @@
     mine.forEach(r => (r.rows || []).forEach(x => {
       if (!Array.isArray(x) || !x[0]) return;
       const k = keyOf(x[0]); if (by.has(k)) return;
-      const it = { code: String(x[0]), name: String(x[1] || ''), unit: String(x[2] || '') };
+      // x[3] = mã SAP khi khác mã OH (file hợp nhất); không có → mã SAP = mã thuốc như trước
+      const it = { code: String(x[0]), name: String(x[1] || ''), unit: String(x[2] || ''), sap: String(x[3] || x[0]) };
       Object.defineProperty(it, '_n', { value: VM.normalize(it.name) }); // chữ đã chuẩn hóa để tìm nhanh (không lưu)
       Object.defineProperty(it, '_c', { value: VM.normalize(it.code) });
       Object.defineProperty(it, '_w', { value: words(it.name).split(' ') });
@@ -107,12 +138,22 @@
     return cache;
   }
   const info = () => idx().info;
+  /** Nhóm của 1 thuốc vay (4 nhóm như Bán hàng): theo tiền tố mã OH, không thì theo mặt hàng bán lẻ cùng mã, không nữa thì Khác */
+  // Nhớ kết quả trên chính đối tượng thuốc (đối tượng được dựng lại mỗi khi dữ liệu đổi – idx() theo meta.rev) → đếm 4.000 thuốc cho thanh phân loại không chậm
+  const catOf = c => {
+    if (!c) return 'other';
+    if (c._k) return c._k;
+    let k = VM.store.catFromCode(c.code);
+    if (!k) { const p = productOf(c); k = p && VM.store.CATEGORIES[p.category] ? p.category : 'other'; }
+    try { Object.defineProperty(c, '_k', { value: k }); } catch (_) { }
+    return k;
+  };
   const items = () => idx().items;
   const find = code => (code ? idx().by.get(keyOf(code)) : null) || null;
   /** Thuốc vay ứng với 1 mặt hàng bán lẻ (cùng mã hàng hoặc mã SAP) */
-  const forProduct = p => p ? find(p.code) || find(p.sap) : null;
+  const forProduct = p => p ? find(p.code) || find(p.sap) || (p.sap ? items().find(it => it.sap && keyOf(it.sap) === keyOf(p.sap)) || null : null) : null;
   /** Mặt hàng bán lẻ cùng mã (để biết tồn / quy đổi) */
-  const productOf = c => c ? S().products.find(p => [p.code, p.sap].some(v => v && keyOf(v) === keyOf(c.code))) || null : null;
+  const productOf = c => c ? S().products.find(p => [p.code, p.sap].some(v => v && (keyOf(v) === keyOf(c.code) || (c.sap && keyOf(v) === keyOf(c.sap))))) || null : null;
   /** Mã quét được → thuốc vay: khớp đúng mã, không thì mã (≥ 5 ký tự) nằm trong chuỗi quét (mã QR có thêm chữ) – lấy mã dài nhất */
   function scan(raw) {
     const c = String(raw || '').trim(); if (!c) return null;
@@ -158,26 +199,27 @@
   /** Chưa có danh mục trên máy nhưng máy chưa tải xong dữ liệu từ máy chủ → đang về, đừng bắt tải file lại */
   const waiting = () => !info() && !!(VM.sync && VM.sync.pulling && VM.sync.pulling());
 
-  function open(onDone) {
-    const can = VM.store.can('loans'), E = VM.esc, I = VM.icon;
+  // opts.view (08/12/2026): mở từ Sổ vay chỉ để XEM / tìm – việc tải / thay file chuyển sang Khác → Danh mục chung (1 file hợp nhất cho cả bán lẻ + sổ vay)
+  function open(onDone, opts = {}) {
+    const can = VM.store.can('loans') && !opts.view, E = VM.esc, I = VM.icon;
     // Danh mục tải 1 lần là lên máy chủ, mọi máy cùng cơ sở tự nhận → mở hộp thì hỏi máy chủ ngay để có bản mới nhất (máy khác vừa thay file)
     if (VM.sync && VM.sync.run) VM.sync.run();
     VM.ui.modal({
       title: 'Danh mục thuốc vay', ic: 'layers', size: 'lg',
       sub: 'Danh mục đầy đủ các thuốc dùng khi tạo mã vay – riêng với danh mục hàng bán lẻ. App lấy 3 cột: Mã thuốc · Tên thuốc · Đơn vị tính.',
-      body: `<div id="lcCur"></div><div id="lcPrev"></div>`,
+      body: `${opts.view ? `<div class="alert info" style="margin-bottom:12px">${I('info', 's')}<span>Tải / thay danh mục ở <button type="button" class="linkbtn" data-master>Khác → Danh mục chung</button> (1 file cho cả Bán lẻ và Sổ vay).</span></div>` : ''}<div id="lcCur"></div><div id="lcPrev"></div>`,
       foot: `<button class="btn" data-x>Đóng</button><button class="btn hidden" data-cancel>Bỏ file vừa chọn</button><button class="btn primary hidden" data-save>${I('check', 's')} <span data-save-l>Lưu danh mục</span></button>`,
       onMount(el, close) {
         const q = s => el.querySelector(s);
         let prev = null, term = '';
-        const upBtn = label => `<label class="btn ${info() ? '' : 'primary'} lc-up ${can ? '' : 'disabled'}" ${can ? '' : 'aria-disabled="true" title="Cần quyền Sổ vay"'}>
+        const upBtn = label => opts.view ? '' : `<label class="btn ${info() ? '' : 'primary'} lc-up ${can ? '' : 'disabled'}" ${can ? '' : 'aria-disabled="true" title="Cần quyền Sổ vay"'}>
             <input type="file" id="lcFile" accept="${ACCEPT}" hidden ${can ? '' : 'disabled'}>${I('upload', 's')} ${label}</label>`;
         const table = list => `<div class="table-wrap lc-tw"><table class="t lc-t"><thead><tr><th class="lc-c">Mã thuốc</th><th>Tên thuốc</th><th class="lc-u">ĐVT</th></tr></thead><tbody>
-            ${list.map(x => `<tr><td class="mono lc-c" title="${E(x.code)}">${E(x.code)}</td><td title="${E(x.name)}">${E(x.name)}</td><td class="lc-u">${x.unit ? E(x.unit) : '<span class="ld-miss">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+            ${list.map(x => `<tr><td class="mono lc-c" title="${E(x.code)}">${E(x.code)}</td><td title="${E(x.name)}">${x.k ? `<span class="tag ${x.k}">${E(VM.store.CATEGORIES[x.k].short)}</span> ` : ''}${E(x.name)}</td><td class="lc-u">${x.unit ? E(x.unit) : '<span class="ld-miss">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
         const paintList = () => {
           const box = q('#lcList'); if (!box) return;
           const all = items(), list = term.trim() ? search(term, 500).map(x => x.item) : all;
-          box.innerHTML = list.length ? table(list.slice(0, LIST_MAX)) + (list.length > LIST_MAX ? `<div class="muted small" style="margin-top:6px">Đang hiện ${LIST_MAX}/${VM.num(list.length)} thuốc – gõ tên / mã để tìm.</div>` : '')
+          box.innerHTML = list.length ? table(list.slice(0, LIST_MAX).map(x => Object.assign({ k: catOf(x) }, x))) + (list.length > LIST_MAX ? `<div class="muted small" style="margin-top:6px">Đang hiện ${LIST_MAX}/${VM.num(list.length)} thuốc – gõ tên / mã để tìm.</div>` : '')
             : `<div class="muted small" style="padding:10px 2px">Không có thuốc khớp “${E(term)}”.</div>`;
         };
         const paintCur = () => {
@@ -240,6 +282,7 @@
             ${info() ? `<div class="alert info" style="margin-top:10px">${I('info', 's')}<span>File mới sẽ <b>thay</b> danh mục đang dùng (${E(info().file)} · ${VM.num(info().n)} thuốc) trên mọi máy cùng cơ sở.</span></div>` : ''}`;
         };
         q('[data-x]').onclick = () => close();
+        if (q('[data-master]')) q('[data-master]').onclick = () => { close(); VM.ui.go('master'); };
         q('[data-cancel]').onclick = () => { prev = null; paintPrev(); };
         q('[data-save]').onclick = async () => {
           if (!prev || !prev.rows.length) return;
@@ -253,5 +296,5 @@
     });
   }
 
-  VM.loanCat = { readFile, parseSheet, save, remove, info, items, find, forProduct, productOf, scan, search, open, waiting };
+  VM.loanCat = { readFile, parseSheet, save, addOne, remove, info, items, find, forProduct, productOf, scan, search, open, waiting, catOf };
 })(window.VM);

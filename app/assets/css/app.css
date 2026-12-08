@@ -1637,3 +1637,40 @@ table.ct{table-layout:fixed;min-width:0}
   .qt-acts .btn .label{display:none}
   .qt-perm th.qt-c,.qt-perm td.qt-c{width:64px}
 }
+
+/* ---------- Khớp tên thuốc NCC ↔ danh mục (Sổ hóa đơn, 08/12/2026) ---------- */
+.lines-tbl .mt{margin-top:4px}
+.mchip{display:inline-flex;align-items:center;gap:6px;max-width:100%;font-size:11.5px;line-height:1.3;border-radius:999px;padding:2px 4px 2px 8px;border:1px solid var(--line);background:#fff;white-space:nowrap;overflow:hidden}
+.mchip b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.mchip button{border:0;background:none;font:inherit;color:inherit;cursor:pointer;padding:2px 4px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;min-width:0}
+.mchip button:hover{background:rgba(0,0,0,.06)}
+.mchip .ic{width:13px;height:13px;flex:none}
+.mchip.ok{border-color:#bfe3cb;background:var(--success-50);color:var(--success)}
+.mchip.ok em{font-style:normal;color:var(--hot);font-weight:600}
+.mchip.sug{border-color:var(--hot-100);background:var(--hot-50);color:#92400e}
+.mchip.sug.diff{border-color:#f5c2c2;background:var(--danger-50);color:var(--danger)}
+.mchip.none{color:var(--muted);border-style:dashed}
+.mp-list{display:flex;flex-direction:column;gap:4px;margin-top:10px;max-height:380px;overflow:auto}
+.mp-i{display:flex;align-items:center;gap:10px;text-align:left;border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 12px;cursor:pointer;font:inherit;min-height:var(--tap)}
+.mp-i:hover,.mp-i:focus{border-color:var(--primary);background:var(--primary-50,#e7f4f3)}
+.mp-i b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-s{font-size:12px;color:var(--success);font-weight:700;white-space:nowrap}
+.mp-s.diff{color:var(--danger)}
+/* Copy 5 trường cho file tool + tên cột ở bảng xem trước quyết toán */
+.tool-box{margin-bottom:12px}
+.tool-opts{margin:6px 0 8px}
+.qd-grid th.qd-colh{background:#eef2f5;color:var(--muted);font-size:11.5px;font-weight:700;padding:6px 12px;border:1px solid var(--line-2);white-space:nowrap;text-align:left}
+.qd-grid th.qd-colh small{font-weight:500;color:var(--faint)}
+.qd-grid th.qd-colh.qd-ref{font-style:italic;color:var(--faint)}
+/* ---------- Danh mục chung (Khác, 08/12/2026) ---------- */
+.md-t{table-layout:fixed;font-size:13px}
+.md-t td,.md-t th{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.md-t .md-c{width:150px}.md-t .md-u{width:80px}.md-t .md-p{width:110px}.md-t .md-in{width:130px}
+@media (max-width:767px){.md-t .xd-m,.md-t .md-in{display:none}.md-t .md-c{width:110px}}
+.md-steps{display:flex;flex-direction:column;gap:8px}
+.md-opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.md-opt input{width:18px;height:18px;margin-top:2px;accent-color:var(--primary);flex:none}
+.md-opt small{display:block;color:var(--muted);margin-top:2px}
+.md-opt.off{opacity:.55;cursor:not-allowed}
+.nl-catbar{margin:2px 0 8px}
+.nl-catbar:empty{display:none}

@@ -12,6 +12,13 @@
     device: { label: 'Vật tư y tế', short: 'VTYT', tab: 'Vật tư', icon: 'band' },
     other: { label: 'Khác', short: 'Khác', tab: 'Khác', icon: 'package' },
   };
+  // Nhóm theo tiền tố mã OH của khoa (VD AA.02.01.01.0032): AA thuốc, AC TPCN, AE vật tư, AD dược mỹ phẩm + AG hàng khác → Khác.
+  // Tiền tố lạ / mã không theo dạng này → ''. Dùng chung cho Danh mục, Danh mục thuốc vay (Sổ vay), Danh mục chung.
+  const CODE_CAT = { AA: 'otc', AC: 'supp', AE: 'device', AD: 'other', AG: 'other' };
+  function catFromCode(code) {
+    const m = /^\s*([A-Z]{2})\.\d/i.exec(String(code ?? ''));
+    return (m && CODE_CAT[m[1].toUpperCase()]) || '';
+  }
   const catOf = p => CATEGORIES[p && p.category] || CATEGORIES.other;
 
   // Ngân hàng nhận chuyển khoản VietQR: [mã BIN NAPAS, tên]. Dùng ở Cài đặt và hộp "Tài khoản nhận chuyển khoản" của Bán hàng
@@ -494,6 +501,55 @@
   const sellable = p => !!p.active && (!TRACK_STOCK || (p.stock > 0 && VM.daysUntil(p.expiry) >= 0));
 
   // Quét mã: mã hàng, mã SAP, GTIN/EAN hoặc GS1 DataMatrix (kèm lô + HSD) → { product, gs1 }
+  // ---------- Khớp tên thuốc trên hóa đơn NCC với danh mục (08/12/2026, phương án A: gợi ý → dược sĩ xác nhận → ghi nhớ) ----------
+  // Tên NCC thường khác tên trong hệ thống nhưng trùng một số từ và hàm lượng, VD "PARACETAMOL 500 mg Stada H/10 vỉ" ↔ "Paracetamol 500mg".
+  // Điểm = phần tên trong danh mục xuất hiện trên HĐ (từ dài nặng hơn, trùng 4 ký tự đầu tính 0,7) + thưởng trùng từ đầu
+  //        + thưởng khi hàm lượng khớp / PHẠT NẶNG khi hàm lượng khác (500mg ≠ 650mg). Quy đổi g ↔ mg, mcg; ml riêng.
+  // Ghi nhớ: không cần bảng riêng – lấy từ dòng hàng của các hóa đơn đã lưu có pid (đồng bộ theo hóa đơn, mọi máy cùng cơ sở thấy).
+  const fold = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+  const STOP = new Set(['hop', 'vi', 'vien', 'chai', 'lo', 'tuyp', 'goi', 'ong', 'h', 'v', 'x', 'cai', 'tui', 'loai', 'cty', 'cong', 'ty', 'tnhh', 'cp', 'duoc', 'pham', 'sx', 'nsx', 'the', 'and', 'with', 'tab', 'tabs', 'tablet', 'tablets', 'cap', 'caps', 'film', 'coated', 'bao', 'phim', 'nen', 'uong', 'dang', 'so', 'han', 'dung', 'hsd', 'lot', 'exp']);
+  const UNIT_K = { mcg: 0.001, ug: 0.001, mg: 1, g: 1000, gam: 1000, ml: 1, l: 1000, iu: 1, ui: 1, '%': 1 };
+  const STR_RE = /(\d+(?:[.,]\d+)?)\s*(mcg|ug|mg|gam|g|ml|l|iu|ui|%)(?![a-z])/g;
+  function strengths(t) {
+    const out = [];
+    fold(t).replace(STR_RE, (m, n, u) => { const v = parseFloat(n.replace(',', '.')) * (UNIT_K[u] || 1); out.push((u === 'ml' || u === 'l' ? 'v' : u === '%' ? 'p' : u === 'iu' || u === 'ui' ? 'i' : 'm') + Math.round(v * 1000) / 1000); return m; });
+    return out;
+  }
+  const mWords = t => fold(t).replace(STR_RE, ' ').split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !STOP.has(w) && !/^\d+$/.test(w));
+  const nmKey = (supplier, name) => VM.normalize(supplier).slice(0, 40) + '|' + VM.normalize(name).slice(0, 80);
+  function nameScore(a, p) {
+    const wa = mWords(a), nameW = mWords(p.name);
+    if (!wa.length || !nameW.length) return 0;
+    const near = (x, y) => x === y ? 1 : (x.length >= 4 && y.length >= 4 && x.slice(0, 4) === y.slice(0, 4)) ? 0.7 : 0;
+    const weight = w => Math.min(w.length, 8);
+    let hit = 0, tot = 0;
+    nameW.forEach(w => { tot += weight(w); hit += weight(w) * Math.max(0, ...wa.map(x => near(w, x))); });
+    let sc = tot ? hit / tot : 0;
+    if (near(wa[0], nameW[0])) sc += 0.15;
+    const sa = strengths(a), sb = strengths(`${p.name} ${p.strength || ''}`);
+    if (sa.length && sb.length) sc += sb.every(x => sa.includes(x)) ? 0.25 : sb.some(x => sa.includes(x)) ? 0.08 : -0.6;
+    return Math.max(0, Math.min(1, sc / 1.4));
+  }
+  let memo = { rev: -1, map: new Map() };
+  function memory() {
+    if (memo.rev === state.meta.rev) return memo.map;
+    const map = new Map();
+    state.invoices.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))).forEach(i => (i.lines || []).forEach(l => { if (l.pid && l.name) map.set(nmKey(i.supplier, l.name), l.pid); }));
+    memo = { rev: state.meta.rev, map };
+    return map;
+  }
+  /** Gợi ý mặt hàng cho 1 tên trên HĐ → { list: [{p, s (0..1), diff (khác hàm lượng)}], remembered: mặt hàng đã chọn lần trước cho cùng NCC + tên } */
+  function matchName(name, supplier, n = 3) {
+    if (!String(name || '').trim()) return { list: [], remembered: null };
+    const pid = memory().get(nmKey(supplier, name));
+    const remembered = pid ? state.products.find(p => p.id === pid) || null : null;
+    if (!n) return { list: [], remembered };
+    const sa = strengths(name);
+    const list = state.products.map(p => ({ p, s: nameScore(name, p) })).filter(x => x.s >= 0.35).sort((a, b) => b.s - a.s).slice(0, n)
+      .map(x => { const sb = strengths(`${x.p.name} ${x.p.strength || ''}`); return Object.assign(x, { diff: !!(sa.length && sb.length && !sb.some(v => sa.includes(v))) }); });
+    return { list, remembered };
+  }
+
   function matchScan(raw) {
     const c = String(raw || '').trim();
     if (!c) return null;
@@ -575,7 +631,7 @@
   VM.store = {
     get state() { return state; }, save, replace, reload, onChange, log, currentUser, setUser, can, isAdmin, isHead, seedState,
     orderCode, loanCode, storeName, product, baseUnit, unitsOf, unitLabel, packSpec, stockText, productIssue, sellable, TRACK_STOCK, matchScan, productFreq, topProducts, peopleFreq,
-    loanStatus, loanRemaining, loanOverdue, overdueText, loanStores, LOAN_STORES, loanGroup, loanVouchers, voucherStatus, voucherOpen, calcInvoice,
+    loanStatus, loanRemaining, loanOverdue, overdueText, loanStores, LOAN_STORES, loanGroup, loanVouchers, voucherStatus, voucherOpen, calcInvoice, matchName, nameScore, catFromCode,
     CATEGORIES, catOf, BANKS, DEFAULT_BANK, bankName, bankOwner, payMemo, INVOICE_STATUS, KEY, SCHEMA, get saveErr() { return saveErr; },
   };
 })(window.VM);
