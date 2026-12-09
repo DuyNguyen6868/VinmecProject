@@ -3,7 +3,7 @@
 (function (VM) {
   const { $, $$, esc, icon, money, num } = VM;
   const S = () => VM.store.state;
-  const f = { q: '', from: '', to: '', seller: '', pay: '', recon: '', status: 'paid' };
+  const f = { q: '', from: '', to: '', seller: '', pay: '', recon: '', status: '' }; // mặc định Tất cả đơn: đơn hủy vẫn hiện (gạch + "Đã hủy"), không như bị xóa
   let limit = 100, selected = new Set();
 
   function filtered() {
@@ -31,7 +31,7 @@
         <select class="select xd" id="hSeller" aria-label="Dược sĩ"><option value="">Tất cả dược sĩ</option>${sellers.map(s => `<option value="${s.id}" ${f.seller === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
         <select class="select xd" id="hPay" aria-label="Thanh toán"><option value="">Mọi hình thức</option><option value="qr" ${f.pay === 'qr' ? 'selected' : ''}>QR</option><option value="cash" ${f.pay === 'cash' ? 'selected' : ''}>Tiền mặt</option></select>
         <select class="select xd" id="hRecon" aria-label="Đối soát"><option value="">Mọi trạng thái đối soát</option><option value="pending" ${f.recon === 'pending' ? 'selected' : ''}>Chưa nhập OH/SAP</option><option value="done" ${f.recon === 'done' ? 'selected' : ''}>Đã nhập OH/SAP</option></select>
-        <select class="select" id="hStatus" aria-label="Trạng thái đơn"><option value="paid" ${f.status === 'paid' ? 'selected' : ''}>Đơn hoàn tất</option><option value="cancelled" ${f.status === 'cancelled' ? 'selected' : ''}>Đơn đã hủy</option><option value="" ${f.status === '' ? 'selected' : ''}>Tất cả đơn</option></select>
+        <select class="select" id="hStatus" aria-label="Trạng thái đơn"><option value="" ${f.status === '' ? 'selected' : ''}>Tất cả đơn</option><option value="paid" ${f.status === 'paid' ? 'selected' : ''}>Đơn hoàn tất</option><option value="cancelled" ${f.status === 'cancelled' ? 'selected' : ''}>Đơn đã hủy</option></select>
         <div class="seg" id="hQuick"><button data-d="0">Hôm nay</button><button data-d="6">7 ngày</button><button data-d="29">30 ngày</button></div>
       </div>
       <div class="toolbar" style="padding:10px 18px" id="hSum"></div>
@@ -47,8 +47,9 @@
 
   function draw() {
     const list = filtered();
-    $('#hSum').innerHTML = `<span><b>${num(list.length)}</b> đơn · Tổng <b>${money(VM.sum(list, s => s.total))}</b></span>
-      <span class="muted small xd">QR ${money(VM.sum(list.filter(s => s.payment === 'qr'), s => s.total))} · Tiền mặt ${money(VM.sum(list.filter(s => s.payment === 'cash'), s => s.total))}</span>
+    const paid = list.filter(s => s.status === 'paid'), nCan = list.length - paid.length;
+    $('#hSum').innerHTML = `<span><b>${num(list.length)}</b> đơn${nCan ? ` <span class="muted">(${num(nCan)} đã hủy)</span>` : ''} · Doanh thu <b>${money(VM.sum(paid, s => s.total))}</b></span>
+      <span class="muted small xd">QR ${money(VM.sum(paid.filter(s => s.payment === 'qr'), s => s.total))} · Tiền mặt ${money(VM.sum(paid.filter(s => s.payment === 'cash'), s => s.total))}</span>
       ${selected.size ? `<span class="pill pri" style="margin-left:auto">Đã chọn ${selected.size}</span>` : ''}`;
     $('#reconBtn').disabled = !selected.size;
     if (!list.length) { $('#hTable').innerHTML = VM.ui.empty('receipt', 'Không có đơn phù hợp', 'Thử thay đổi bộ lọc hoặc khoảng thời gian.'); return; }
@@ -60,14 +61,14 @@
       <th class="h-c"><input type="checkbox" id="hAll" aria-label="Chọn tất cả"></th><th class="h-code">Mã đơn</th><th class="h-time">Thời gian</th><th class="h-items">Mặt hàng</th><th class="h-who hide-m">Dược sĩ</th><th class="h-cus xd">Khách hàng</th><th class="h-pay">Thanh toán</th><th class="h-tot num">Tổng tiền</th><th class="h-rec">Đối soát</th></tr></thead><tbody>
       ${rows.map(s => `<tr class="clickable ${s.status === 'cancelled' ? 'done' : ''}" data-id="${s.id}">
         <td data-stop><input type="checkbox" data-sel="${s.id}" ${selected.has(s.id) ? 'checked' : ''} ${s.status !== 'paid' ? 'disabled' : ''} aria-label="Chọn ${esc(s.code)}"></td>
-        <td class="mono strike" title="${esc(s.code)}">${esc(short(s.code))}${s.status === 'cancelled' ? ' ' + VM.ui.pill('bad', 'Hủy') : ''}</td>
+        <td class="mono strike" title="${esc(s.code)}">${esc(short(s.code))}</td>
         <td class="h-time" title="${esc(VM.fmtDT(s.paidAt))}">${when(s.paidAt)}</td>
         <td class="h-items">${s.items.map(i => `<div title="${esc(i.name)}"><span class="h-nm">${esc(i.name)}</span><span class="h-q">× ${num(i.qty)} ${esc(String(i.unit || '').toLowerCase())}</span></div>`).join('')}</td>
         <td class="hide-m" title="${esc(s.sellerName)}">${esc(s.sellerName)}</td>
         <td class="xd" title="${esc([s.customer, s.dob && 'NS ' + VM.fmtDate(s.dob), s.pid && 'PID ' + s.pid].filter(Boolean).join(' · '))}">${esc(s.customer || (s.dob ? '' : '—'))}${s.dob ? `${s.customer ? ' · ' : ''}<span class="muted">${esc(VM.fmtDate(s.dob))}</span>` : ''}${s.pid ? ` · <span class="mono">${esc(s.pid)}</span>` : ''}</td>
         <td class="h-pay">${s.payment === 'qr' ? VM.ui.pill('info', 'QR', 'qr') : VM.ui.pill('', 'Tiền mặt', 'cash')}</td>
-        <td class="num strong">${money(s.total)}</td>
-        <td class="h-rec">${s.status !== 'paid' ? '' : s.recon === 'done' ? VM.ui.pill('ok', 'Đã nhập', 'check') : VM.ui.pill('warn', 'Chờ nhập', 'clock')}</td></tr>`).join('')}
+        <td class="num strong">${money(s.total)}${s.status === 'cancelled' ? '<div class="show-m h-can">Đã hủy</div>' : ''}</td>
+        <td class="h-rec">${s.status === 'cancelled' ? `<span title="${esc([s.cancelledAt && 'Hủy lúc ' + VM.fmtDT(s.cancelledAt), s.cancelledBy, s.cancelReason && 'Lý do: ' + s.cancelReason].filter(Boolean).join(' · '))}">${VM.ui.pill('bad', 'Đã hủy', 'x')}</span>` : s.status !== 'paid' ? '' : s.recon === 'done' ? VM.ui.pill('ok', 'Đã nhập', 'check') : VM.ui.pill('warn', 'Chờ nhập', 'clock')}</td></tr>`).join('')}
       </tbody></table>
       ${list.length > limit ? `<div style="padding:14px;text-align:center"><button class="btn" id="hMore">Xem thêm ${Math.min(100, list.length - limit)} đơn</button></div>` : ''}`;
     $$('#hTable tr[data-id]').forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));

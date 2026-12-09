@@ -1674,3 +1674,4 @@ table.ct{table-layout:fixed;min-width:0}
 .md-opt.off{opacity:.55;cursor:not-allowed}
 .nl-catbar{margin:2px 0 8px}
 .nl-catbar:empty{display:none}
+.ht .h-can{font-size:11px;font-weight:700;color:var(--danger);text-decoration:none}
