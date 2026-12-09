@@ -12,6 +12,8 @@
     "eval": "node tools/eval.mjs",
     "eval:samples": "node tools/make-samples.mjs",
     "samples:invoices": "node tools/make-invoice-samples.mjs",
+    "samples:einvoices": "node tools/make-einvoices.mjs",
+    "xml2pdf": "node tools/xml-to-pdf.mjs",
     "env:push": "node tools/env-push.mjs",
     "users": "node tools/users.mjs",
     "ai": "node tools/ai-local.mjs",
