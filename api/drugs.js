@@ -1,6 +1,6 @@
 // /api/drugs – danh mục thuốc chung toàn hệ thống (mọi cơ sở, mọi máy).
 //   GET                                       → { drugs: [...], at }               (mọi dược sĩ đã đăng nhập)
-//   POST { action: 'create', drug }           → { drug }                           (cần quyền catalog_edit – mặc định Trưởng khoa + Quản trị)
+//   POST { action: 'create', drug }           → { drug }                           (cần catalog_edit hoặc catalog_add – Dược sĩ chỉ thêm thuốc mới)
 //   POST { action: 'update', id, version, drug } → { drug }   409 nếu người khác vừa sửa (cần catalog_edit)
 //   POST { action: 'bulk', drugs: [...] }     → { created, updated, drugs }        (cần catalog_edit; nhập Excel / đưa danh mục có sẵn lên)
 //   POST { action: 'delete', ids: [...] }     → { deleted }                         (cần catalog_edit; xóa hẳn khỏi danh mục chung, ≤ 1000 thuốc / lần)
@@ -8,7 +8,7 @@
 // Chỉ lưu thông tin gốc của thuốc (mã, tên, nhóm, ĐVT, giá…). Tồn kho, số lô, HSD là của từng nhà thuốc, không lưu ở đây.
 import { json, fail, check } from './_lib.js';
 import { db, now, newId } from './_db.js';
-import { requireUser } from './_auth.js';
+import { requireUser, can } from './_auth.js';
 
 const CATS = ['otc', 'supp', 'device', 'other'];
 const MAX_BULK = 1000;
@@ -108,10 +108,13 @@ export async function POST(req) {
   const badReq = check(req, 2_000_000);
   if (badReq) return badReq;
   if (!/^application\/json/i.test(req.headers.get('content-type') || '')) return fail(415, 'Dữ liệu phải là JSON.');
-  const r = await requireUser(req, { perm: 'catalog_edit' });
+  const r = await requireUser(req);
   if (r.res) return r.res;
   let body;
   try { body = await req.json(); } catch { return fail(400, 'Dữ liệu gửi lên không phải JSON.'); }
+  // catalog_edit: mọi thao tác. catalog_add (Dược sĩ, 09/12/2026): chỉ thêm thuốc MỚI (create; mã đã có → 409 như thường)
+  if (!can(r.user, 'catalog_edit') && !(body && body.action === 'create' && can(r.user, 'catalog_add')))
+    return fail(403, 'Tài khoản của bạn chưa được cấp quyền cho chức năng này. Nhờ Quản trị cấp quyền.');
   try {
     const d = await db(), user = r.user, t = now();
     if (body.action === 'create' || body.action === 'update') {

@@ -17,6 +17,7 @@ export const FEATURES = [
   ['loans', 'Sổ vay thuốc', 'Nghiệp vụ', 'Tạo mã vay, gạch sổ, file điều chuyển SAP, thống kê vay'],
   ['invoices', 'Sổ hóa đơn', 'Nghiệp vụ', 'Ghi / quét hóa đơn (AI đọc hóa đơn), bàn giao NVD, copy quyết toán'],
   ['catalog', 'Xem Danh mục hàng', 'Danh mục', 'Xem danh mục, sửa HSD / số lô / tồn tối thiểu, điều chỉnh tồn trên máy'],
+  ['catalog_add', 'Thêm thuốc mới vào danh mục chung', 'Danh mục', 'Thêm 1 thuốc chưa có (Khác → Danh mục chung); không sửa / xóa thuốc đã có'],
   ['catalog_edit', 'Thêm / sửa thuốc trong danh mục chung', 'Danh mục', 'Thêm thuốc, sửa tên / giá / ĐVT, nhập Excel lên hệ thống (áp dụng mọi cơ sở)'],
   ['dashboard', 'Tổng quan', 'Quản lý', 'Chỉ số, doanh thu, việc cần chú ý'],
   ['cancel_any', 'Hủy đơn của người khác / ngày cũ', 'Quản lý', 'Không có quyền này thì chỉ hủy được đơn của chính mình trong ngày'],
@@ -28,9 +29,13 @@ export const FEATURES = [
 export const FEATURE_IDS = FEATURES.map(f => f[0]);
 
 export const DEFAULT_PERMS = {
-  head: ['pos', 'loans', 'invoices', 'catalog', 'catalog_edit', 'dashboard', 'cancel_any', 'bank', 'settings', 'backup', 'users'],
-  pharmacist: ['pos', 'loans', 'invoices', 'catalog', 'dashboard', 'backup'],
+  head: ['pos', 'loans', 'invoices', 'catalog', 'catalog_add', 'catalog_edit', 'dashboard', 'cancel_any', 'bank', 'settings', 'backup', 'users'],
+  pharmacist: ['pos', 'loans', 'invoices', 'catalog', 'catalog_add', 'dashboard', 'backup'],
 };
+// Quyền thêm sau khi cơ sở đã lưu bảng phân quyền riêng: bảng lưu trước đó (không có v ≥ PERMS_V) tự nhận theo mặc định.
+// 09/12/2026: catalog_add (Dược sĩ thêm thuốc ở Danh mục chung).
+export const PERMS_V = 2;
+const ADDED = { 2: ['catalog_add'] };
 
 /** Bảng quyền của cơ sở (chuỗi JSON trong facilities.perms) → { head:[…], pharmacist:[…] } đã lọc khóa lạ */
 export function permTable(raw) {
@@ -38,7 +43,8 @@ export function permTable(raw) {
   try { t = raw ? JSON.parse(raw) : null; } catch { t = null; }
   const out = {};
   for (const r of ['head', 'pharmacist']) {
-    const list = t && Array.isArray(t[r]) ? t[r] : DEFAULT_PERMS[r];
+    let list = t && Array.isArray(t[r]) ? t[r] : DEFAULT_PERMS[r];
+    if (t && Array.isArray(t[r])) for (let v = (+t.v || 1) + 1; v <= PERMS_V; v++) list = list.concat((ADDED[v] || []).filter(f => DEFAULT_PERMS[r].includes(f)));
     out[r] = FEATURE_IDS.filter(f => list.includes(f));
   }
   return out;

@@ -203,7 +203,7 @@
       sync();
     });
     $('#apDef').onclick = () => {
-      const D = { head: ['pos', 'loans', 'invoices', 'catalog', 'catalog_edit', 'dashboard', 'cancel_any', 'bank', 'settings', 'backup', 'users'], pharmacist: ['pos', 'loans', 'invoices', 'catalog', 'dashboard', 'backup'] };
+      const D = { head: ['pos', 'loans', 'invoices', 'catalog', 'catalog_add', 'catalog_edit', 'dashboard', 'cancel_any', 'bank', 'settings', 'backup', 'users'], pharmacist: ['pos', 'loans', 'invoices', 'catalog', 'catalog_add', 'dashboard', 'backup'] };
       ['head', 'pharmacist'].forEach(r => { draft[r] = D[r].slice(); });
       $('#qtBody').querySelectorAll('input[data-r]').forEach(c => { c.checked = draft[c.dataset.r].includes(c.dataset.f); });
       sync();

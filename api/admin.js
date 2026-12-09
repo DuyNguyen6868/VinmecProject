@@ -10,7 +10,7 @@
 import { json, fail, check } from './_lib.js';
 import { db, now, newId } from './_db.js';
 import { requireUser, hashPassword, tempPassword, normUser, clearLoginLocks } from './_auth.js';
-import { FEATURES, FEATURE_IDS, ROLES, ROLE_IDS, permTable } from './_perms.js';
+import { FEATURES, FEATURE_IDS, ROLES, ROLE_IDS, PERMS_V, permTable } from './_perms.js';
 
 const str = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 const STORE_RE = /^[A-Z0-9]{2,10}$/;
@@ -129,7 +129,7 @@ export async function POST(req) {
           if (!Array.isArray(p[role])) return fail(400, 'Bảng phân quyền không hợp lệ.');
           out[role] = FEATURE_IDS.filter(f => p[role].includes(f));
         }
-        await d.run(`UPDATE facilities SET perms = $1 WHERE code = $2`, [JSON.stringify(out), me.facility]);
+        await d.run(`UPDATE facilities SET perms = $1 WHERE code = $2`, [JSON.stringify({ ...out, v: PERMS_V }), me.facility]);
         const label = id => (FEATURES.find(f => f[0] === id) || [id, id])[1];
         await audit(d, me, 'Sửa phân quyền', me.facility, `Trưởng khoa: ${out.head.map(label).join(', ') || '(không)'} · Dược sĩ: ${out.pharmacist.map(label).join(', ') || '(không)'}`);
         return json({ perms: out });

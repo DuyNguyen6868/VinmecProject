@@ -21,6 +21,7 @@
   const keyOf = c => String(c || '').trim().toLowerCase();
   const isHead = () => VM.store.can('catalog_edit');
   const canLoan = () => VM.store.can('loans');
+  const canAdd = () => isHead() || VM.store.can('catalog_add'); // Dược sĩ (09/12/2026): thêm thuốc MỚI vào danh mục bán lẻ, không sửa thuốc đã có
 
   /** Gộp 2 danh mục theo mã: { code, sap, name, unit, cat, price, retail: mặt hàng bán lẻ | null, loan: thuốc vay | null } */
   function merged() {
@@ -130,8 +131,8 @@
 
   // ---------- Thêm 1 thuốc lẻ ----------
   function addOne() {
-    const loanOk = canLoan(), head = isHead();
-    if (!loanOk && !head) { VM.ui.toast('Cần quyền Sổ vay hoặc sửa danh mục', 'warn'); return; }
+    const loanOk = canLoan(), head = isHead(), addOk = canAdd();
+    if (!loanOk && !addOk) { VM.ui.toast('Cần quyền Sổ vay hoặc thêm thuốc vào danh mục', 'warn'); return; }
     VM.ui.modal({
       title: 'Thêm 1 thuốc', ic: 'plus', size: 'lg', sub: 'Thêm / sửa 1 thuốc mà không cần tải lại cả file. Ô để trống sẽ hiện trống trên hệ thống.',
       body: `<div class="form-grid">
@@ -143,7 +144,7 @@
           <div class="field c4"><label>Giá bán gồm VAT (đ)</label><input class="input num" id="aoPrice" inputmode="numeric" placeholder="Trống nếu chưa có"></div>
           <div class="c8 md-steps">
             <label class="md-opt ${loanOk ? '' : 'off'}"><input type="checkbox" id="aoLoan" ${loanOk ? 'checked' : 'disabled'}><span><b>Danh mục thuốc vay</b><small>Dùng ngay khi tạo mã vay${loanOk ? '' : ' – cần quyền Sổ vay'}</small></span></label>
-            <label class="md-opt ${head ? '' : 'off'}"><input type="checkbox" id="aoRetail" ${head ? '' : 'disabled'}><span><b>Danh mục hàng bán lẻ</b><small>${head ? 'Mở form Danh mục điền sẵn để kiểm tra rồi lưu (cần giá bán)' : 'Chỉ Trưởng khoa thêm thuốc bán lẻ'}</small></span></label>
+            <label class="md-opt ${addOk ? '' : 'off'}"><input type="checkbox" id="aoRetail" ${addOk ? '' : 'disabled'}><span><b>Danh mục hàng bán lẻ</b><small>${head ? 'Mở form Danh mục điền sẵn để kiểm tra rồi lưu (cần giá bán)' : addOk ? 'Lưu lên hệ thống – mọi máy tự nhận (cần giá bán; thuốc đã có thì nhờ Trưởng khoa sửa)' : 'Chưa được cấp quyền thêm thuốc'}</small></span></label>
           </div>
         </div><div class="alert bad hidden" id="aoErr" style="margin-top:10px"></div>`,
       foot: `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('check', 's')} Lưu</button>`,
@@ -157,7 +158,7 @@
           g('#aoCatH').textContent = k ? 'Tự chọn theo mã OH' : '';
           if (ex && !g('#aoName').value.trim()) { g('#aoName').value = ex.name; if (ex.sap && ex.sap !== ex.code) g('#aoSap').value = ex.sap; }
         };
-        g('#aoPrice').oninput = () => { if (head && VM.parseNum(g('#aoPrice').value) > 0) g('#aoRetail').checked = true; };
+        g('#aoPrice').oninput = () => { if (addOk && VM.parseNum(g('#aoPrice').value) > 0) g('#aoRetail').checked = true; };
         g('[data-x]').onclick = () => close();
         g('[data-ok]').onclick = () => {
           const r = { code: g('#aoCode').value.trim(), sap: g('#aoSap').value.trim(), name: g('#aoName').value.trim(), unit: g('#aoUnit').value.trim(), price: Math.round(VM.parseNum(g('#aoPrice').value)) || '', category: g('#aoCat').value };
@@ -168,18 +169,32 @@
           if (!toLoan && !toRetail) errs.push('Chọn ít nhất 1 danh mục');
           if (toRetail && !(r.price > 0)) errs.push('Danh mục bán lẻ cần giá bán');
           if (errs.length) { const e = g('#aoErr'); e.innerHTML = icon('alert', 's') + '<span>' + errs.map(esc).join(' · ') + '</span>'; e.classList.remove('hidden'); return; }
+          const exR = S().products.find(p => keyOf(p.code) === keyOf(r.code));
+          if (toRetail && !head && exR) { const e = g('#aoErr'); e.innerHTML = icon('alert', 's') + `<span>Mã ${esc(r.code)} đã có trong Danh mục hàng bán lẻ (${esc(exR.name)}) – nhờ Trưởng khoa sửa nếu cần. Bỏ tick “Danh mục hàng bán lẻ” để chỉ lưu vào danh mục vay.</span>`; e.classList.remove('hidden'); return; }
           let how = '';
           if (toLoan) { try { how = VM.loanCat.addOne(r); } catch (e) { const b = g('#aoErr'); b.innerHTML = icon('alert', 's') + '<span>' + esc(e.message) + '</span>'; b.classList.remove('hidden'); return; } }
           close(); draw();
           if (how) VM.ui.done(how === 'added' ? 'Đã thêm vào danh mục thuốc vay' : 'Đã sửa thuốc trong danh mục thuốc vay', `${r.code} · ${r.name}`);
-          if (toRetail) {
-            const ex = S().products.find(p => keyOf(p.code) === keyOf(r.code));
-            if (ex) VM.catalog.openEditor(ex.id); else VM.catalog.openEditor(null, r);
-          }
+          if (toRetail && head) {
+            if (exR) VM.catalog.openEditor(exR.id); else VM.catalog.openEditor(null, r);
+          } else if (toRetail) addRetail(r);
         };
         setTimeout(() => g('#aoCode').focus(), 30);
       },
     });
+  }
+
+  // Dược sĩ thêm thuốc mới thẳng lên danh mục chung (api/drugs action create – máy chủ chỉ cho tạo mới, không sửa)
+  async function addRetail(r) {
+    const unit = r.unit || 'Viên';
+    const draft = { code: r.code, sap: r.sap || '', name: r.name, category: r.category, store: 'Y001', active: true,
+      units: [{ name: unit, factor: 1, price: r.price }], defaultUnit: unit };
+    const res = await VM.drugs.save(null, draft);
+    if (!res.ok) { VM.ui.toast(res.error || 'Không thêm được vào danh mục bán lẻ', 'bad', 7000); return; }
+    VM.store.log('Thêm mặt hàng', 'Danh mục', `${r.code} · ${r.name} (Danh mục chung)`, r.code);
+    VM.store.save('catalog');
+    VM.ui.done('Đã thêm vào danh mục bán lẻ', `${r.code} · ${r.name} – mọi máy tự nhận`);
+    if ($('#mdTable')) draw();
   }
 
   // ---------- Tải về Excel ----------
@@ -197,7 +212,7 @@
   VM.ui.register({ id: 'master', title: 'Danh mục chung', group: 'system', icon: 'layers', perm: 'catalog', render,
     tour: () => [
       { el: '#mdUp', title: 'Tải 1 file cho cả app', text: 'File hợp nhất (bảng giá + danh mục đầy đủ + mã SAP ↔ OH) cập nhật cùng lúc <b>Danh mục thuốc vay</b> và <b>Danh mục hàng bán lẻ</b>. Thuốc chưa có giá chỉ vào danh mục vay.' },
-      { el: '#mdAdd', title: 'Thêm 1 thuốc', text: 'Thêm / sửa từng thuốc mà không cần tải lại cả file.' },
+      { el: '#mdAdd', title: 'Thêm 1 thuốc', text: 'Thêm từng thuốc mà không cần tải lại cả file. Dược sĩ thêm được thuốc mới; sửa thuốc đã có thì nhờ Trưởng khoa.' },
       { el: '#mdXls', title: 'Tải danh mục về', text: 'Xuất Excel 3 sheet: hợp nhất, bán lẻ, thuốc vay. Ô thiếu thông tin để trống.' },
     ] });
 })(window.VM);

@@ -406,7 +406,7 @@
   // Quyền lấy từ máy chủ lúc đăng nhập (api/auth); máy chủ kiểm tra lại ở mọi thao tác ghi lên danh mục chung
   // Phân quyền theo chức năng (api/_perms.js): danh sách quyền của tài khoản đi kèm phiên đăng nhập (vmhub.session.perms).
   // Phiên cũ (trước 23/11/2026) chưa có perms → Trưởng khoa đủ quyền, Dược sĩ quyền mặc định.
-  const PHARMACIST_DEFAULT = ['pos', 'loans', 'invoices', 'catalog', 'dashboard', 'backup'];
+  const PHARMACIST_DEFAULT = ['pos', 'loans', 'invoices', 'catalog', 'catalog_add', 'dashboard', 'backup'];
   const can = f => {
     const u = currentUser();
     if (!u) return false;

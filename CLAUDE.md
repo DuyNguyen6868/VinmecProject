@@ -583,9 +583,9 @@ Mức cảnh báo của `backup.status()`:
 - `.gitignore` đã chặn file sao lưu `*.json` và `*.xlsx` xuất ra, vì có thể chứa dữ liệu kinh doanh hoặc bệnh nhân. **Không commit các file đó.**
 - **Vai trò + phân quyền theo chức năng** (23/11/2026, góp ý "Nên có role Admin để quản lý chính các chức năng riêng biệt"):
   - 3 vai trò: **Quản trị** (`admin`, luôn đủ quyền, người duy nhất sửa bảng phân quyền và tài khoản Quản trị), **Trưởng khoa** (`head`), **Dược sĩ** (`pharmacist`).
-  - 11 chức năng (`api/_perms.js`): `pos` (Bán hàng + Lịch sử bán + AI giọng nói), `loans` (Sổ vay + Thống kê), `invoices` (Sổ hóa đơn + AI đọc HĐ), `catalog`, `catalog_edit` (sửa danh mục chung), `dashboard`, `cancel_any` (hủy đơn người khác / ngày cũ), `bank` (TK nhận CK), `settings` (kể cả đặt lại app), `backup`, `users` (quản lý tài khoản). Mặc định: Trưởng khoa có tất cả; Dược sĩ có pos, loans, invoices, catalog, dashboard, backup.
+  - 12 chức năng (`api/_perms.js`): `pos` (Bán hàng + Lịch sử bán + AI giọng nói), `loans` (Sổ vay + Thống kê), `invoices` (Sổ hóa đơn + AI đọc HĐ), `catalog`, `catalog_add` (thêm thuốc **mới** ở Khác → Danh mục chung, 09/12/2026), `catalog_edit` (sửa danh mục chung), `dashboard`, `cancel_any` (hủy đơn người khác / ngày cũ), `bank` (TK nhận CK), `settings` (kể cả đặt lại app), `backup`, `users` (quản lý tài khoản). Mặc định: Trưởng khoa có tất cả; Dược sĩ có pos, loans, invoices, catalog, catalog_add, dashboard, backup. Bảng quyền đã lưu trước khi có quyền mới (không có `v` ≥ `PERMS_V`) tự nhận quyền mới theo mặc định (`ADDED` trong `_perms.js`); lưu bảng thì ghi `v`.
   - Bảng quyền lưu **theo cơ sở** (`facilities.perms`), sửa ở Khác → Quản trị → Phân quyền; người dùng nhận quyền mới khi tải lại trang / vào ca sau. Đổi vai trò / khóa / đặt lại MK → phiên của người đó chết ngay.
-  - Máy chủ kiểm tra: `api/drugs` POST cần `catalog_edit`, `api/ocr` cần `invoices`, `api/stt` cần `pos`, `api/admin` cần `users` (+ `admin` cho phân quyền / tài khoản Quản trị). Không ai tự khóa / tự đổi vai trò / tự đặt lại MK của mình; chỉ sửa được tài khoản cùng cơ sở.
+  - Máy chủ kiểm tra: `api/drugs` POST cần `catalog_edit` (riêng action `create` nhận cả `catalog_add`; mã đã có → 409), `api/ocr` cần `invoices`, `api/stt` cần `pos`, `api/admin` cần `users` (+ `admin` cho phân quyền / tài khoản Quản trị). Không ai tự khóa / tự đổi vai trò / tự đặt lại MK của mình; chỉ sửa được tài khoản cùng cơ sở.
   - Phía trình duyệt: `perm` trên module (ẩn menu, chặn đường dẫn), `VM.store.can()` cho nút trong màn. Bảng "Nhân viên" trong Cài đặt chỉ còn là danh sách gợi ý tên (sổ vay), không cấp quyền.
 - **Đăng nhập** (20/11/2026): chỉ người có tài khoản do Trưởng khoa cấp (`npm run users`) mới vào được, không có đăng ký tự do.
   - Mật khẩu băm **scrypt** (N=32768, muối riêng), so sánh thời gian hằng; tên không tồn tại cũng tốn đúng thời gian và cùng câu báo lỗi (không dò được tên đăng nhập).
@@ -601,6 +601,11 @@ Mức cảnh báo của `backup.status()`:
   - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools, và khi mất mạng sửa được số TK trên mã QR của máy đó (cần chạm vào máy: khóa màn hình 15 phút, kết thúc ca khi rời quầy). `api/sync` kiểm tra quyền theo loại bản ghi + các quy tắc ở §4 "Máy chủ kiểm tra từng bản ghi"; ngoài các quy tắc đó máy chủ vẫn tin nội dung bản ghi do máy đã đăng nhập gửi lên (VD sổ vay / hóa đơn: người có quyền `loans` / `invoices` sửa được nội dung, nhưng không xóa được, và lịch sử `returns` / `edits` / `history` chỉ nối thêm).
 
 ## 8. Nhật ký thay đổi
+
+### 09/12/2026 – Dược sĩ thêm thuốc ở Danh mục chung (nhánh `claude/inspiring-noether-38poaw`, gộp vào `Duy`)
+
+- Quyền mới `catalog_add` (mặc định Trưởng khoa + Dược sĩ; cơ sở đã lưu bảng quyền riêng tự nhận theo mặc định). Khác → Danh mục chung → **Thêm 1 thuốc**: Dược sĩ tick được "Danh mục hàng bán lẻ" (cần giá bán) → gửi thẳng `api/drugs` action `create` (không qua form Danh mục), mọi máy tự nhận. Mã đã có trong bán lẻ → báo "nhờ Trưởng khoa sửa". Sửa / nhập Excel / xóa vẫn chỉ `catalog_edit`.
+- Kiểm tra (dev.mjs + SQLite tạm, Playwright, tài khoản Dược sĩ): thêm thuốc → có trong bán lẻ + máy chủ + danh mục vay; trùng mã → báo; gọi thẳng API update / bulk / delete → 403, create trùng → 409; `npm run attack` 35/35.
 
 ### 09/12/2026 – Đơn bán đã hủy vẫn hiện ở Lịch sử bán (nhánh `claude/inspiring-noether-38poaw`)
 
