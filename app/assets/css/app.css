@@ -1647,6 +1647,8 @@ table.ct{table-layout:fixed;min-width:0}
 .mchip .ic{width:13px;height:13px;flex:none}
 .mchip.ok{border-color:#bfe3cb;background:var(--success-50);color:var(--success)}
 .mchip.ok em{font-style:normal;color:var(--hot);font-weight:600}
+.mchip .oh{font-weight:700;opacity:.9}
+.mchip.ok{font-size:12.5px;padding:3px 4px 3px 9px}
 .mchip.sug{border-color:var(--hot-100);background:var(--hot-50);color:#92400e}
 .mchip.sug.diff{border-color:#f5c2c2;background:var(--danger-50);color:var(--danger)}
 .mchip.none{color:var(--muted);border-style:dashed}

@@ -398,30 +398,33 @@
   }
 
   // ---------- editor ----------
-  // ---------- Khớp tên thuốc NCC ↔ danh mục: chip dưới ô tên hàng (08/12/2026) ----------
-  const prodById = id => S().products.find(p => p.id === id);
+  // ---------- Khớp tên thuốc NCC ↔ thuốc trong hệ thống: khối dưới ô tên hàng (08/12/2026; tự nhận diện + mã OH 09/12/2026) ----------
+  // Danh mục hệ thống = Danh mục hàng bán lẻ + Danh mục thuốc vay (VM.store.sysItems), khóa là mã OH.
+  // Sau khi quét / đọc XML: dòng nào chắc chắn (đã nhớ cho NCC này, hoặc điểm cao + đúng hàm lượng + hơn hẳn thuốc thứ 2) được nhận diện luôn;
+  // dòng chưa chắc hiện gợi ý để bấm xác nhận. Tên trên HĐ giữ nguyên (là chứng từ), tên + mã OH trong hệ thống lưu ở l.oh / l.ohName.
+  const BY_TXT = { auto: 'tự nhận diện', mem: 'đã nhớ', user: '' };
   function matchChip(l, supplier) {
     if (!String(l.name || '').trim()) return '';
-    const p = l.pid && prodById(l.pid);
-    if (p) return `<span class="mchip ok" title="Đã khớp với danh mục${l.pidBy === 'mem' ? ' (nhớ từ hóa đơn trước của NCC này)' : ''}">${icon('check', 's')}<b>${esc(p.name)}</b><span class="mono">${esc(p.code)}</span>${l.pidBy === 'mem' ? '<em>đã nhớ</em>' : ''}<button type="button" data-mt-pick title="Đổi mặt hàng">Đổi</button><button type="button" data-mt-clear aria-label="Bỏ khớp" title="Bỏ khớp">×</button></span>`;
+    const it = VM.store.lineSys(l);
+    if (it) return `<span class="mchip ok" title="${l.pidBy === 'auto' ? 'Máy tự nhận diện theo tên + hàm lượng – kiểm tra lại, bấm Đổi nếu sai' : l.pidBy === 'mem' ? 'Nhớ từ hóa đơn trước của NCC này' : 'Đã khớp với thuốc trong hệ thống'}">${icon('check', 's')}<b>${esc(it.name)}${it.strength && !VM.normalize(it.name).includes(VM.normalize(it.strength)) ? ' ' + esc(it.strength) : ''}</b><span class="mono oh">OH ${esc(it.code)}</span>${BY_TXT[l.pidBy] ? `<em>${BY_TXT[l.pidBy]}</em>` : ''}<button type="button" data-mt-pick title="Đổi thuốc">Đổi</button><button type="button" data-mt-clear aria-label="Bỏ khớp" title="Bỏ khớp">×</button></span>`;
     const top = VM.store.matchName(l.name, supplier, 1).list[0];
-    if (top) return `<span class="mchip sug ${top.diff ? 'diff' : ''}" title="${top.diff ? 'Khác hàm lượng – kiểm tra kỹ' : 'Gợi ý theo tên + hàm lượng – bấm để xác nhận'}"><button type="button" data-mt-ok="${esc(top.p.id)}">${icon(top.diff ? 'alert' : 'link', 's')}≈ <b>${esc(top.p.name)}</b> <span>${Math.round(top.s * 100)}%</span>${top.diff ? ' · khác hàm lượng' : ''}</button><button type="button" data-mt-pick>Chọn khác</button></span>`;
-    return `<span class="mchip none"><button type="button" data-mt-pick>${icon('search', 's')} Chưa khớp danh mục – chọn</button></span>`;
+    if (top) return `<span class="mchip sug ${top.diff ? 'diff' : ''}" title="${top.diff ? 'Khác hàm lượng – kiểm tra kỹ' : 'Chưa chắc chắn – bấm để xác nhận'}"><button type="button" data-mt-ok="${esc(top.p.code)}">${icon(top.diff ? 'alert' : 'link', 's')}≈ <b>${esc(top.p.name)}</b> <span class="mono">OH ${esc(top.p.code)}</span> <span>${Math.round(top.s * 100)}%</span>${top.diff ? ' · khác hàm lượng' : ''}</button><button type="button" data-mt-pick>Chọn khác</button></span>`;
+    return `<span class="mchip none"><button type="button" data-mt-pick>${icon('search', 's')} Chưa có trong hệ thống – tìm</button></span>`;
   }
   function pickProduct(name, supplier, onPick) {
     VM.ui.modal({
-      title: 'Khớp với mặt hàng trong danh mục', ic: 'link', size: 'lg', sub: `Tên trên hóa đơn: <b>${esc(name)}</b>`,
-      body: `<div class="input-icon">${icon('search')}<input class="input" id="mpQ" placeholder="Tìm theo tên / mã hàng / mã SAP" autocomplete="off"></div><div id="mpList" class="mp-list"></div>
-        <div class="muted small" style="margin-top:8px">Lựa chọn được <b>ghi nhớ</b> theo nhà cung cấp + tên trên hóa đơn: hóa đơn sau của cùng NCC tự khớp.</div>`,
+      title: 'Chọn thuốc trong hệ thống', ic: 'link', size: 'lg', sub: `Tên trên hóa đơn: <b>${esc(name)}</b>`,
+      body: `<div class="input-icon">${icon('search')}<input class="input" id="mpQ" placeholder="Tìm theo tên / mã OH / mã SAP" autocomplete="off"></div><div id="mpList" class="mp-list"></div>
+        <div class="muted small" style="margin-top:8px">Tìm trong Danh mục hàng bán lẻ + Danh mục thuốc vay. Lựa chọn được <b>ghi nhớ</b> theo nhà cung cấp + tên trên hóa đơn: hóa đơn sau của cùng NCC tự nhận diện.</div>`,
       foot: `<button class="btn" data-x>Đóng</button>`,
       onMount(el, close) {
-        const q = el.querySelector('#mpQ'), box = el.querySelector('#mpList');
+        const q = el.querySelector('#mpQ'), box = el.querySelector('#mpList'), CAT = VM.store.CATEGORIES;
         const draw = () => {
           const t = q.value.trim();
-          const items = t ? VM.search(S().products, t, ['name', 'code', 'sap', p => `${p.name} ${p.strength || ''}`]).slice(0, 12).map(p => ({ p, s: VM.store.nameScore(name, p) }))
+          const items = t ? VM.search(VM.store.sysItems().list, t, ['name', 'code', 'sap']).slice(0, 12).map(p => ({ p, s: VM.store.nameScore(name, p) }))
             : VM.store.matchName(name, supplier, 10).list;
-          box.innerHTML = items.length ? items.map(({ p, s, diff }) => `<button type="button" class="mp-i" data-id="${esc(p.id)}"><span class="tag ${VM.store.CATEGORIES[p.category] ? p.category : 'other'}">${esc(VM.store.catOf(p).short)}</span><b>${esc(p.name)}</b>${p.strength ? `<span class="muted">${esc(p.strength)}</span>` : ''}<span class="mono muted">${esc(p.code)}</span><span class="mp-s ${diff ? 'diff' : ''}">${Math.round(s * 100)}%${diff ? ' · khác hàm lượng' : ''}</span></button>`).join('')
-            : `<div class="muted" style="padding:14px">Không tìm thấy – gõ tên khác, hoặc thêm thuốc vào danh mục trước (Khác → Danh mục chung).</div>`;
+          box.innerHTML = items.length ? items.map(({ p, s, diff }) => `<button type="button" class="mp-i" data-id="${esc(p.code)}"><span class="tag ${CAT[p.category] ? p.category : 'other'}">${esc((CAT[p.category] || CAT.other).short)}</span><b>${esc(p.name)}</b>${p.strength ? `<span class="muted">${esc(p.strength)}</span>` : ''}<span class="mono muted">OH ${esc(p.code)}</span><span class="mp-s ${diff ? 'diff' : ''}">${Math.round(s * 100)}%${diff ? ' · khác hàm lượng' : ''}</span></button>`).join('')
+            : `<div class="muted" style="padding:14px">Không tìm thấy – gõ tên khác, hoặc thêm thuốc vào hệ thống trước (Khác → Danh mục chung → Thêm 1 thuốc).</div>`;
           box.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { close(); onPick(b.dataset.id); });
         };
         q.oninput = VM.debounce(draw, 120);
@@ -587,14 +590,14 @@
         q('#ivTot').addEventListener('input', () => drawTool());
 
         // Khớp tên thuốc: áp lựa chọn đã nhớ (cùng NCC + cùng tên trên HĐ) trước khi vẽ
-        const autoMatch = () => { const sup = q('#ivSup').value.trim(); d.lines.forEach(l => { if (l.pid || l.pidBy === 'none' || !l.name) return; const m = VM.store.matchName(l.name, sup, 0).remembered; if (m) { l.pid = m.id; l.pidBy = 'mem'; } }); };
+        const autoMatch = () => VM.store.autoMatchLines(d.lines, q('#ivSup').value.trim());
         const bindChip = (tr, l) => {
           const box = tr.querySelector('[data-mt]'); if (!box) return;
           const sup = () => q('#ivSup').value.trim();
           const redraw = () => { box.innerHTML = matchChip(l, sup()); bindChip(tr, l); };
-          const ok = box.querySelector('[data-mt-ok]'); if (ok) ok.onclick = () => { l.pid = ok.dataset.mtOk; l.pidBy = 'user'; redraw(); };
-          const pk = box.querySelector('[data-mt-pick]'); if (pk) pk.onclick = () => pickProduct(l.name, sup(), id => { l.pid = id; l.pidBy = 'user'; redraw(); });
-          const cl = box.querySelector('[data-mt-clear]'); if (cl) cl.onclick = () => { delete l.pid; l.pidBy = 'none'; redraw(); };
+          const ok = box.querySelector('[data-mt-ok]'); if (ok) ok.onclick = () => { VM.store.setLineSys(l, VM.store.sysFind(ok.dataset.mtOk), 'user'); redraw(); };
+          const pk = box.querySelector('[data-mt-pick]'); if (pk) pk.onclick = () => pickProduct(l.name, sup(), code => { VM.store.setLineSys(l, VM.store.sysFind(code), 'user'); redraw(); });
+          const cl = box.querySelector('[data-mt-clear]'); if (cl) cl.onclick = () => { VM.store.setLineSys(l, null); redraw(); };
         };
         function drawLines() {
           autoMatch();
@@ -628,7 +631,7 @@
               inp.onkeydown = e => { if (e.key === 'Enter' && +tr.dataset.i === d.lines.length - 1 && k !== 'code') { e.preventDefault(); d.lines.push(blankLine()); drawLines(); el.querySelector(`#lnBody tr:last-child [data-k="code"]`).focus(); } };
             });
             bindChip(tr, l);
-            tr.querySelector('[data-k="name"]').addEventListener('change', () => { if (l.pidBy !== 'user') { delete l.pid; delete l.pidBy; } const box = tr.querySelector('[data-mt]'); box.innerHTML = matchChip(l, q('#ivSup').value.trim()); bindChip(tr, l); });
+            tr.querySelector('[data-k="name"]').addEventListener('change', () => { if (l.pidBy !== 'user') { delete l.pid; delete l.oh; delete l.ohName; delete l.pidBy; VM.store.autoMatchLines([l], q('#ivSup').value.trim()); } const box = tr.querySelector('[data-mt]'); box.innerHTML = matchChip(l, q('#ivSup').value.trim()); bindChip(tr, l); });
             tr.querySelector('[data-del]').onclick = () => { d.lines.splice(+tr.dataset.i, 1); if (!d.lines.length) d.lines.push(blankLine()); drawLines(); };
           });
           refresh();
@@ -788,7 +791,7 @@
           <dt>NVD nhận HĐ</dt><dd>${esc(i.nvdReceiver || '—')}${i.nvdAt ? ' · ' + VM.fmtDT(i.nvdAt) : ''}</dd>${i.grNo ? `<dt>Số CT nhập</dt><dd class="mono">${esc(i.grNo)}</dd>` : ''}
           <dt>Số mặt hàng · SL tổng</dt><dd>${num(i.itemCount || 0)} · ${num(invQty(i))}</dd><dt>Tổng thanh toán</dt><dd style="color:var(--primary-700);font-size:16px">${money(i.total)}</dd>${i.note ? `<dt>Ghi chú</dt><dd>${esc(i.note)}</dd>` : ''}</dl>
           ${(i.lines || []).length ? `<div class="table-wrap" style="margin-top:16px;border:1px solid var(--line);border-radius:12px"><table class="t"><thead><tr><th>#</th><th>Tên hàng</th><th>Lô · HSD</th><th>ĐVT</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">VAT</th><th class="num">Thành tiền</th></tr></thead><tbody>
-            ${i.lines.map((l, k) => `<tr><td>${k + 1}</td><td><div class="t-title">${esc(l.name)}</div><div class="t-sub mono">${esc(l.code)}</div>${l.pid && prodById(l.pid) ? `<div class="t-sub" style="color:var(--success)">${icon('check', 's')} ${esc(prodById(l.pid).name)} · <span class="mono">${esc(prodById(l.pid).code)}</span></div>` : ''}</td><td><span class="mono">${esc(l.lot || '—')}</span><div class="t-sub">${VM.fmtDate(l.expiry)}</div></td><td>${esc(l.unit)}</td><td class="num">${num(l.qty)}</td><td class="num">${num(l.price)}${l.discount ? `<div class="t-sub">CK ${l.discount}%</div>` : ''}</td><td class="num">${l.taxRate}%</td><td class="num strong">${num(l.amount)}</td></tr>`).join('')}</tbody></table></div>${taxSumHtml(i)}` : ''}
+            ${i.lines.map((l, k) => `<tr><td>${k + 1}</td><td><div class="t-title">${esc(l.name)}</div><div class="t-sub mono">${esc(l.code)}</div>${(x => x ? `<div class="t-sub" style="color:var(--success)">${icon('check', 's')} ${esc(x.name)}${x.strength && !VM.normalize(x.name).includes(VM.normalize(x.strength)) ? ' ' + esc(x.strength) : ''} · <span class="mono">OH ${esc(x.code)}</span></div>` : '')(VM.store.lineSys(l))}</td><td><span class="mono">${esc(l.lot || '—')}</span><div class="t-sub">${VM.fmtDate(l.expiry)}</div></td><td>${esc(l.unit)}</td><td class="num">${num(l.qty)}</td><td class="num">${num(l.price)}${l.discount ? `<div class="t-sub">CK ${l.discount}%</div>` : ''}</td><td class="num">${l.taxRate}%</td><td class="num strong">${num(l.amount)}</td></tr>`).join('')}</tbody></table></div>${taxSumHtml(i)}` : ''}
         </div>
         <div class="c4"><div class="label-t" style="margin-bottom:10px">Lịch sử</div><ul class="timeline">${(i.history || []).map(h => `<li class="on"><span class="tdot">${icon('check')}</span><b>${esc(h.action)}</b><small>${esc(h.by)} · ${VM.fmtDT(h.at)}</small></li>`).join('')}
           ${nx ? `<li class="cur"><span class="tdot"></span><b>Tiếp theo: ${nx.label}</b></li>` : ''}</ul></div></div>`,
@@ -845,8 +848,8 @@
       'Quyết toán': [[...QT_LABELS, 'Nhà cung cấp', 'Mã số thuế', 'Sổ', 'Tổng tiền'], ...list.filter(i => i.status !== 'cancelled').map(i => { const v = qtVals(i); return [v[0], v[1], v[2], i.supplier, i.sellerTax || '', i.book, i.total || '']; })],
       'Sổ hóa đơn': [['Sổ', 'Ngày hàng về', 'Nhà cung cấp', 'Mã số thuế', 'Ký hiệu HĐ', 'Số HĐ', 'Ngày HĐ', 'Mã tra cứu', 'Số PR', 'Số PO', 'Số mặt hàng', 'SL hàng tổng đã về', 'Tiền hàng', 'Thuế GTGT', 'Tổng tiền', 'Người nhận hàng', 'Nhà thuốc nhận', 'NVD nhận', 'Thời gian bàn giao', 'Số CT nhập', 'Trạng thái', 'Ghi chú'],
         ...list.map(i => [BOOK[i.book], VM.fmtDate(i.receivedAt), i.supplier, i.sellerTax || '', i.invoiceSymbol || '', i.invoiceNo, VM.fmtDate(i.invoiceDate), i.refNo, i.prNo, i.poNo, i.itemCount, invQty(i) || '', i.subtotal, i.tax, i.total, i.receivedBy, i.pharmacyReceiver, i.nvdReceiver, VM.fmtDT(i.nvdAt), i.grNo || '', IS[i.status].label, i.note])],
-      'Chi tiết dòng hàng': [['Nhà cung cấp', 'Số HĐ', 'Mã hàng', 'Tên hàng', 'Số lô', 'Hạn dùng', 'ĐVT', 'Số lượng', 'Đơn giá', 'CK %', 'Thuế suất %', 'Thành tiền'],
-        ...list.flatMap(i => (i.lines || []).map(l => [i.supplier, i.invoiceNo, l.code, l.name, l.lot, VM.fmtDate(l.expiry), l.unit, l.qty, l.price, l.discount, l.taxRate, l.amount]))],
+      'Chi tiết dòng hàng': [['Nhà cung cấp', 'Số HĐ', 'Mã hàng (trên HĐ)', 'Tên hàng (trên HĐ)', 'Mã OH', 'Tên trong hệ thống', 'Số lô', 'Hạn dùng', 'ĐVT', 'Số lượng', 'Đơn giá', 'CK %', 'Thuế suất %', 'Thành tiền'],
+        ...list.flatMap(i => (i.lines || []).map(l => { const x = VM.store.lineSys(l); return [i.supplier, i.invoiceNo, l.code, l.name, x ? x.code : '', x ? x.name + (x.strength && !VM.normalize(x.name).includes(VM.normalize(x.strength)) ? ' ' + x.strength : '') : '', l.lot, VM.fmtDate(l.expiry), l.unit, l.qty, l.price, l.discount, l.taxRate, l.amount]; }))],
     }, `so_hoa_don_${r ? r.tag + '_' : ''}${VM.fileStamp()}.xlsx`);
   }
 
@@ -1136,6 +1139,7 @@
     const t0 = Date.now();
     list.forEach((it, k) => {
       const pf = it.data, lines = pf.lines.map(l => Object.assign({}, l));
+      VM.store.autoMatchLines(lines, pf.supplier); // ghi thẳng: dòng chắc chắn cũng được nhận diện tên + mã OH trong hệ thống
       const bk = books[k];
       const inv = { id: VM.uid('i_'), book: bk.book, bookSrc: bk.m ? 'qt' : 'manual', ...(bk.m ? { qtRef: { file: bk.m.file, sheet: bk.m.sheet, by: bk.m.by } } : {}), receivedAt: b.receivedAt, supplier: pf.supplier, sellerTax: pf.sellerTax || '', invoiceSymbol: pf.invoiceSymbol || '', invoiceNo: pf.invoiceNo, invoiceDate: pf.invoiceDate || '', refNo: pf.refNo || '',
         prNo: '', poNo: pf.poNo || '', receivedBy: me(), pharmacyReceiver: '', note: '', lines, status: 'received', source: it.source, createdAt: VM.iso(t0 + k), createdBy: me(), history: [] };

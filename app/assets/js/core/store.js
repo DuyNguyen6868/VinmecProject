@@ -517,8 +517,8 @@
   }
   const mWords = t => fold(t).replace(STR_RE, ' ').split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !STOP.has(w) && !/^\d+$/.test(w));
   const nmKey = (supplier, name) => VM.normalize(supplier).slice(0, 40) + '|' + VM.normalize(name).slice(0, 80);
-  function nameScore(a, p) {
-    const wa = mWords(a), nameW = mWords(p.name);
+  // Điểm khớp từ phần đã tách sẵn: wa / sa = từ khóa / hàm lượng của tên trên HĐ; it._w / it._s = của thuốc trong hệ thống
+  function scoreParts(wa, sa, nameW, sb) {
     if (!wa.length || !nameW.length) return 0;
     const near = (x, y) => x === y ? 1 : (x.length >= 4 && y.length >= 4 && x.slice(0, 4) === y.slice(0, 4)) ? 0.7 : 0;
     const weight = w => Math.min(w.length, 8);
@@ -526,28 +526,88 @@
     nameW.forEach(w => { tot += weight(w); hit += weight(w) * Math.max(0, ...wa.map(x => near(w, x))); });
     let sc = tot ? hit / tot : 0;
     if (near(wa[0], nameW[0])) sc += 0.15;
-    const sa = strengths(a), sb = strengths(`${p.name} ${p.strength || ''}`);
-    if (sa.length && sb.length) sc += sb.every(x => sa.includes(x)) ? 0.25 : sb.some(x => sa.includes(x)) ? 0.08 : -0.6;
+    if (sa.length && sb.length) {
+      sc += sb.every(x => sa.includes(x)) ? 0.25 : sb.some(x => sa.includes(x)) ? 0.08 : -0.6;
+      if (sa.some(x => !sb.includes(x))) sc -= 0.15; // HĐ có thêm hoạt chất / hàm lượng mà thuốc này không có (VD Paracetamol 500mg + Cafein 65mg ≠ Paracetamol 500mg)
+    }
     return Math.max(0, Math.min(1, sc / 1.4));
+  }
+  function nameScore(a, p) { return scoreParts(mWords(a), strengths(a), mWords(p.name), strengths(`${p.name} ${p.strength || ''}`)); }
+
+  // Danh mục HỆ THỐNG để khớp (09/12/2026): Danh mục hàng bán lẻ + Danh mục thuốc vay (đầy đủ thuốc của kho), gộp theo mã OH.
+  // Mỗi phần tử: { code: mã OH, name, strength, sap, category, pid: id mặt hàng bán lẻ | null }. Cache theo meta.rev (cả 2 danh mục đổi đều tăng rev).
+  let sysMemo = { rev: -1, list: [], by: new Map() };
+  function sysItems() {
+    if (sysMemo.rev === state.meta.rev && sysMemo.list.length) return sysMemo;
+    const by = new Map(), list = [];
+    const add = it => { Object.defineProperty(it, '_w', { value: mWords(it.name) }); Object.defineProperty(it, '_s', { value: strengths(`${it.name} ${it.strength}`) }); by.set(it.code.toLowerCase(), it); list.push(it); };
+    state.products.forEach(p => { if (p.code && !by.has(p.code.toLowerCase())) add({ code: p.code, name: p.name, strength: p.strength || '', sap: p.sap || '', category: CATEGORIES[p.category] ? p.category : 'other', pid: p.id }); });
+    (VM.loanCat ? VM.loanCat.items() : []).forEach(c => {
+      const x = by.get(String(c.code).toLowerCase());
+      if (x) { if (!x.sap && c.sap && c.sap !== c.code) x.sap = c.sap; return; }
+      add({ code: c.code, name: c.name, strength: '', sap: c.sap && c.sap !== c.code ? c.sap : '', category: VM.loanCat.catOf(c), pid: null });
+    });
+    sysMemo = { rev: state.meta.rev, list, by };
+    return sysMemo;
+  }
+  const sysFind = code => (code ? sysItems().by.get(String(code).toLowerCase()) : null) || null;
+  /** Thuốc trong hệ thống đã khớp với 1 dòng hàng HĐ (l.oh = mã OH; HĐ cũ chỉ có l.pid) → { code, name, strength } | null */
+  function lineSys(l) {
+    if (!l) return null;
+    if (l.oh) return sysFind(l.oh) || { code: l.oh, name: l.ohName || '', strength: '', pid: l.pid || null };
+    const p = l.pid && state.products.find(x => x.id === l.pid);
+    return p ? sysFind(p.code) || { code: p.code, name: p.name, strength: p.strength || '', pid: p.id } : null;
+  }
+  /** Gắn thuốc hệ thống vào dòng hàng. by: 'auto' (máy tự nhận) | 'mem' (nhớ từ HĐ trước) | 'user' (dược sĩ chọn) */
+  function setLineSys(l, it, by) {
+    if (!it) { delete l.oh; delete l.ohName; delete l.pid; l.pidBy = 'none'; return; }
+    l.oh = it.code; l.ohName = it.name + (it.strength && !fold(it.name).includes(fold(it.strength)) ? ' ' + it.strength : '');
+    if (it.pid) l.pid = it.pid; else delete l.pid;
+    l.pidBy = by;
   }
   let memo = { rev: -1, map: new Map() };
   function memory() {
     if (memo.rev === state.meta.rev) return memo.map;
     const map = new Map();
-    state.invoices.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))).forEach(i => (i.lines || []).forEach(l => { if (l.pid && l.name) map.set(nmKey(i.supplier, l.name), l.pid); }));
+    state.invoices.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))).forEach(i => (i.lines || []).forEach(l => {
+      if (!l.name || l.pidBy === 'auto') return; // chỉ nhớ lựa chọn có người xác nhận
+      const sys = lineSys(l); if (sys) map.set(nmKey(i.supplier, l.name), sys.code);
+    }));
     memo = { rev: state.meta.rev, map };
     return map;
   }
-  /** Gợi ý mặt hàng cho 1 tên trên HĐ → { list: [{p, s (0..1), diff (khác hàm lượng)}], remembered: mặt hàng đã chọn lần trước cho cùng NCC + tên } */
+  /** Gợi ý thuốc trong hệ thống cho 1 tên trên HĐ → { list: [{p: thuốc hệ thống, s (0..1), diff (khác hàm lượng)}], remembered } */
   function matchName(name, supplier, n = 3) {
     if (!String(name || '').trim()) return { list: [], remembered: null };
-    const pid = memory().get(nmKey(supplier, name));
-    const remembered = pid ? state.products.find(p => p.id === pid) || null : null;
+    const code = memory().get(nmKey(supplier, name));
+    const remembered = code ? sysFind(code) : null;
     if (!n) return { list: [], remembered };
-    const sa = strengths(name);
-    const list = state.products.map(p => ({ p, s: nameScore(name, p) })).filter(x => x.s >= 0.35).sort((a, b) => b.s - a.s).slice(0, n)
-      .map(x => { const sb = strengths(`${x.p.name} ${x.p.strength || ''}`); return Object.assign(x, { diff: !!(sa.length && sb.length && !sb.some(v => sa.includes(v))) }); });
+    const wa = mWords(name), sa = strengths(name);
+    // Thuốc trùng tên nhưng khác hàm lượng vẫn được gợi ý (xếp sau, gắn "khác hàm lượng") để dược sĩ biết hệ thống có thuốc gần đúng
+    const list = sysItems().list.map(p => {
+      const s = scoreParts(wa, sa, p._w, p._s), diff = !!(sa.length && p._s.length && !p._s.some(v => sa.includes(v)));
+      return { p, s, diff, keep: s >= 0.35 || (diff && scoreParts(wa, [], p._w, []) >= 0.75) };
+    }).filter(x => x.keep).sort((a, b) => (a.diff - b.diff) || b.s - a.s).slice(0, n).map(({ keep, ...x }) => x);
     return { list, remembered };
+  }
+  // Tự nhận diện khi chắc: đã nhớ cho NCC này, hoặc điểm ≥ 0,72, không khác hàm lượng và hơn hẳn thuốc thứ 2 (≥ 0,08)
+  const AUTO_MIN = 0.72, AUTO_GAP = 0.08;
+  function autoPick(name, supplier) {
+    const m = matchName(name, supplier, 2);
+    if (m.remembered) return { it: m.remembered, by: 'mem' };
+    const [a, b] = m.list;
+    if (a && !a.diff && a.s >= AUTO_MIN && (!b || a.s - b.s >= AUTO_GAP)) return { it: a.p, by: 'auto', s: a.s };
+    return null;
+  }
+  /** Tự khớp các dòng hàng chưa khớp (sau khi quét / đọc XML / ghi thẳng hàng loạt). Không đụng dòng dược sĩ đã chọn / đã bỏ khớp. → số dòng vừa khớp */
+  function autoMatchLines(lines, supplier) {
+    let n = 0;
+    (lines || []).forEach(l => {
+      if (!l || !l.name || l.pidBy === 'none' || l.pidBy === 'user' || lineSys(l)) return;
+      const r = autoPick(l.name, supplier);
+      if (r) { setLineSys(l, r.it, r.by); n++; }
+    });
+    return n;
   }
 
   function matchScan(raw) {
@@ -631,7 +691,7 @@
   VM.store = {
     get state() { return state; }, save, replace, reload, onChange, log, currentUser, setUser, can, isAdmin, isHead, seedState,
     orderCode, loanCode, storeName, product, baseUnit, unitsOf, unitLabel, packSpec, stockText, productIssue, sellable, TRACK_STOCK, matchScan, productFreq, topProducts, peopleFreq,
-    loanStatus, loanRemaining, loanOverdue, overdueText, loanStores, LOAN_STORES, loanGroup, loanVouchers, voucherStatus, voucherOpen, calcInvoice, matchName, nameScore, catFromCode,
+    loanStatus, loanRemaining, loanOverdue, overdueText, loanStores, LOAN_STORES, loanGroup, loanVouchers, voucherStatus, voucherOpen, calcInvoice, matchName, nameScore, catFromCode, sysItems, sysFind, lineSys, setLineSys, autoMatchLines,
     CATEGORIES, catOf, BANKS, DEFAULT_BANK, bankName, bankOwner, payMemo, INVOICE_STATUS, KEY, SCHEMA, get saveErr() { return saveErr; },
   };
 })(window.VM);

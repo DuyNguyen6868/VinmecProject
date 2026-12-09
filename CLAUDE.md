@@ -325,7 +325,7 @@ loans[{id,group,line,code,createdAt,createdBy,from,to,productId,itemCode,sap,nam
       // mỗi phần tử là MỘT THUỐC; các thuốc cùng mã vay có chung `group` (VAY-yyyymmdd-001), `line` = 1,2,3…, `code` = group/line.
       // Dữ liệu cũ không có group → loanGroup(l) = l.code (mỗi phiếu cũ là 1 mã vay 1 thuốc).
 invoices[{id,book:'OPD'|'IPD',receivedAt,supplier,sellerTax,invoiceSymbol,invoiceNo,invoiceDate,refNo,prNo,poNo,itemCount,receivedBy,pharmacyReceiver,nvdReceiver,nvdAt,grNo,
-          subtotal,tax,total,totalQty,taxByRate,source:'xml'|'ocr',lines[{code,name,country,lot,expiry,unit,qty,price,discount,taxRate,amount}],status,history[{at,by,action}],note,
+          subtotal,tax,total,totalQty,taxByRate,source:'xml'|'ocr',lines[{code,name /* tên trên HĐ, giữ nguyên */,country,lot,expiry,unit,qty,price,discount,taxRate,amount,oh /* mã OH thuốc hệ thống */,ohName /* tên + hàm lượng hệ thống */,pid,pidBy:'auto'|'mem'|'user'|'none'}],status,history[{at,by,action}],note,
           bookSrc:'qt'|'manual' /* sổ lấy theo file quyết toán hay dược sĩ chọn (26/11/2026; HĐ cũ không có) */, qtRef{file,sheet,by:'invoice'|'lines'}}]
 loanCatalog[{id:'lc_<thời điểm>_<n>', file, sheet, part, at, by, rows:[[mã thuốc, tên thuốc, ĐVT]]}]
       // danh mục thuốc vay đang dùng (file mới nhất), chia phần ≤ ~180 KB / bản ghi; file mới thay toàn bộ
@@ -601,6 +601,12 @@ Mức cảnh báo của `backup.status()`:
   - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools, và khi mất mạng sửa được số TK trên mã QR của máy đó (cần chạm vào máy: khóa màn hình 15 phút, kết thúc ca khi rời quầy). `api/sync` kiểm tra quyền theo loại bản ghi + các quy tắc ở §4 "Máy chủ kiểm tra từng bản ghi"; ngoài các quy tắc đó máy chủ vẫn tin nội dung bản ghi do máy đã đăng nhập gửi lên (VD sổ vay / hóa đơn: người có quyền `loans` / `invoices` sửa được nội dung, nhưng không xóa được, và lịch sử `returns` / `edits` / `history` chỉ nối thêm).
 
 ## 8. Nhật ký thay đổi
+
+### 09/12/2026 – Quét hóa đơn tự nhận diện thuốc hệ thống + mã OH (nhánh `claude/inspiring-noether-38poaw`, gộp vào `Duy`)
+
+- Trước: chỉ gợi ý từ Danh mục bán lẻ, dược sĩ phải bấm nhận từng dòng → sau khi quét vẫn chỉ thấy tên của NCC. Giờ mỗi dòng hàng sau quét / XML / OCR **tự nhận diện** thuốc trong hệ thống (`VM.store.autoMatchLines`): tìm trong **Danh mục bán lẻ + Danh mục thuốc vay** gộp theo mã OH (`sysItems()`, cache theo `meta.rev`). Tự nhận khi đã nhớ cho NCC này, hoặc điểm ≥ 0,72, cùng hàm lượng và hơn thuốc thứ 2 ≥ 0,08; chưa chắc → chip gợi ý để bấm; khác hàm lượng → chip đỏ "khác hàm lượng", không tự nhận.
+- Chip ✓ hiện **tên + hàm lượng hệ thống + "OH mã"** kèm nhãn "tự nhận diện" / "đã nhớ", nút Đổi / ×. Tên trên HĐ giữ nguyên trong ô (là chứng từ); kết quả lưu riêng `oh`, `ohName`, `pidBy` (dòng `auto` không được dùng để "nhớ"). Chi tiết hóa đơn + sheet Excel "Chi tiết dòng hàng" có thêm Mã OH / Tên trong hệ thống. Ghi thẳng hàng loạt cũng tự nhận diện.
+- Kiểm tra (dev.mjs + SQLite tạm, Playwright): 14/14 – Paracetamol 500 → đúng mã OH, thuốc chỉ có ở danh mục vay vẫn nhận, Vitamin C 500 không bị nhận thành 1000, Panadol Extra không nhầm Paracetamol, thuốc lạ không khớp, lưu + nhớ theo NCC; `npm run attack` 35/35; không lỗi JS.
 
 ### 09/12/2026 – Dược sĩ thêm thuốc ở Danh mục chung (nhánh `claude/inspiring-noether-38poaw`, gộp vào `Duy`)
 
