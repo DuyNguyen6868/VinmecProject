@@ -64,6 +64,104 @@ function addsSpecial(dd, live) {
   return specialKeys(dd).some(k => { const j = had.indexOf(k); if (j < 0) return true; had.splice(j, 1); return false; });
 }
 
+// ---------- Sổ vay / Sổ hóa đơn: kiểm tra theo từng thao tác (09/12/2026) ----------
+// Trước đó máy chủ chỉ hỏi "có quyền Sổ vay / Sổ hóa đơn không" rồi nhận nguyên bản ghi → gọi thẳng api/sync sửa được số lượng,
+// gạch sổ quá số vay, bỏ hủy, ghi lịch sử giả tên người khác, sửa số HĐ / tổng tiền của hóa đơn đã bàn giao mà không để lại dấu vết.
+const sv = v => v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+const short = v => { const s = sv(v); return s ? (s.length > 40 ? s.slice(0, 40) + '…' : s) : '(trống)'; };
+const SKEW = 5 * 6e4;
+// Giờ do máy gửi lên: máy có thể làm việc ngoại tuyến nên giữ giờ của máy, trừ khi sai dạng / ở tương lai → giờ máy chủ
+const clampAt = v => { const x = Date.parse(v); return typeof v === 'string' && Number.isFinite(x) && x <= Date.now() + SKEW ? v : new Date().toISOString(); };
+// Dòng mới = chưa có trên máy chủ. So theo khóa ổn định (id, hoặc giờ + nội dung) – không theo cả JSON, vì máy chủ đã đóng dấu thêm trường
+// (by / acct…) nên bản cũ máy gửi lại sẽ khác JSON mà vẫn là cùng một dòng.
+const newEntries = (arr, old, key) => { const have = new Set((Array.isArray(old) ? old : []).map(key)); return (Array.isArray(arr) ? arr : []).filter(e => !have.has(key(e))); };
+const retKey = r => r && r.id ? 'i:' + r.id : 'r:' + sv(r && r.at) + '|' + sv(r && r.qty) + '|' + sv(r && r.ref);
+const histKey = h => sv(h && h.at) + '|' + sv(h && h.action);
+const okQty = n => Number.isInteger(n) && n >= 1 && n <= 9_999_999;
+
+// Trường nội dung của 1 dòng vay: ai có quyền Sổ vay cũng sửa được (khoa chọn 09/12/2026), nhưng mọi thay đổi do MÁY CHỦ ghi vào `edits`
+const LOAN_FIELDS = { qty: 'số lượng', unit: 'ĐVT', name: 'tên thuốc', itemCode: 'mã hàng', sap: 'mã SAP', lot: 'số lô', expiry: 'hạn dùng', note: 'ghi chú', from: 'kho xuất', to: 'kho nhận', borrower: 'người vay', lender: 'người cho vay' };
+const LOAN_FIXED = ['group', 'line', 'code', 'createdAt', 'createdBy', 'createdById', 'demo']; // không đổi sau khi tạo
+const loanVal = (o, k) => k === 'expiry' ? sv(o[k]).slice(0, 10) : sv(o[k]);
+
+function vetLoan(dd, live, user) {
+  const me = String(user.username || '').toUpperCase(), t = new Date().toISOString();
+  if (!okQty(dd.qty) && !(live && dd.qty === live.qty)) return false; // dữ liệu cũ lệch dạng: chỉ chặn khi đổi số lượng
+  if (live && live.cancelled) return false;                        // đã hủy: khóa hẳn, không bỏ hủy
+  if (live) LOAN_FIXED.forEach(k => { if (k in live) dd[k] = live[k]; else delete dd[k]; });
+  else { dd.createdBy = user.name; dd.createdById = me; dd.createdAt = clampAt(dd.createdAt); }
+  // Xác nhận giao: đã có thì giữ nguyên; mới ghi thì giờ không ở tương lai (tên người cho vay do dược sĩ gõ – giữ)
+  if (live && live.confirmedAt) { dd.confirmedAt = live.confirmedAt; dd.confirmedBy = live.confirmedBy; }
+  else if (dd.confirmedAt) { dd.confirmedAt = clampAt(dd.confirmedAt); dd.confirmedAcct = user.name; }
+  // Gạch sổ: lần cũ giữ nguyên (không sửa / bớt được), lần mới phải có số lượng hợp lệ, máy chủ ghi tài khoản thực hiện
+  const oldR = Array.isArray(live && live.returns) ? live.returns : [];
+  const byId = new Map(oldR.filter(r => r && r.id).map(r => [r.id, r]));
+  const sent = (Array.isArray(dd.returns) ? dd.returns : []).map(r => (r && r.id && byId.has(r.id) ? byId.get(r.id) : r));
+  const fresh = newEntries(sent, oldR, retKey);
+  for (const r of fresh) {
+    if (!r || typeof r !== 'object' || !okQty(r.qty)) return false;
+    r.at = clampAt(r.at); r.acct = user.name; r.acctId = me;
+    if (!sv(r.by).trim()) r.by = user.name;
+  }
+  dd.returns = [...oldR, ...fresh];
+  if (dd.returns.reduce((a, r) => a + (+r.qty || 0), 0) > dd.qty && (fresh.length || !live || dd.qty !== live.qty)) return false; // gạch quá số vay / sửa SL nhỏ hơn số đã gạch
+  // Hủy: bắt buộc lý do, không hủy dòng đã gạch sổ; người + giờ hủy do máy chủ ghi
+  if (dd.cancelled) {
+    if (!sv(dd.cancelReason).trim() || dd.returns.length) return false;
+    dd.cancelledBy = user.name; dd.cancelledById = me; dd.cancelledAt = live ? t : clampAt(dd.cancelledAt);
+  }
+  // Lịch sử sửa: dòng đã có trên máy chủ → bỏ dòng "sửa" do máy gửi (có thể ghi sai / giả tên), máy chủ tự ghi đúng cái đã đổi
+  const oldE = Array.isArray(live && live.edits) ? live.edits : [];
+  if (live) {
+    const diff = Object.keys(LOAN_FIELDS).filter(k => loanVal(live, k) !== loanVal(dd, k));
+    dd.edits = oldE.slice();
+    if (diff.length) dd.edits.push({ at: t, by: user.name, byId: me, srv: 1, what: diff.map(k => `${LOAN_FIELDS[k]}: ${short(loanVal(live, k))} → ${short(loanVal(dd, k))}`).join(' · ') });
+  } else {
+    dd.edits = (Array.isArray(dd.edits) ? dd.edits : []).filter(e => e && typeof e === 'object').map(e => Object.assign({}, e, { at: clampAt(e.at), by: user.name, byId: me }));
+  }
+  return true;
+}
+
+// Hóa đơn: trạng thái chỉ đi tới (riêng "đã nhận HĐ" → "chưa có HĐ" được lùi như trên form); đã bàn giao NVD / đã nhập hệ thống thì khóa
+// nội dung (số HĐ, NCC, tiền, dòng hàng…) – chỉ người có quyền cancel_any (mặc định Trưởng khoa) mở được, và máy chủ ghi lại đã đổi gì.
+const INV_RANK = { no_invoice: 0, received: 1, handed: 2, entered: 3 };
+const INV_LOCK = { book: 'sổ', receivedAt: 'ngày hàng về', supplier: 'NCC', sellerTax: 'MST', invoiceSymbol: 'ký hiệu', invoiceNo: 'số HĐ', invoiceDate: 'ngày HĐ',
+  subtotal: 'tiền hàng', tax: 'thuế', total: 'tổng tiền', totalQty: 'SL tổng', itemCount: 'số mặt hàng', lines: 'dòng hàng' };
+const LINE_KEYS = ['code', 'name', 'country', 'lot', 'expiry', 'unit', 'qty', 'price', 'discount', 'taxRate', 'amount']; // bỏ pid / pidBy (ghép tên thuốc – không phải số liệu hóa đơn)
+const invVal = (o, k) => k === 'lines' ? JSON.stringify((Array.isArray(o.lines) ? o.lines : []).map(l => LINE_KEYS.map(f => sv(l && l[f])))) : sv(o[k]);
+
+function vetInvoice(dd, live, user) {
+  const me = String(user.username || '').toUpperCase(), t = new Date().toISOString(), boss = can(user, 'cancel_any');
+  if (dd.status != null && dd.status !== 'cancelled' && !(dd.status in INV_RANK)) return false;
+  // Lịch sử: dòng mới do máy gửi luôn mang tên người đang đăng nhập (không ghi giả tên người khác)
+  const oldH = Array.isArray(live && live.history) ? live.history : [];
+  const fresh = newEntries(dd.history, oldH, histKey).filter(h => h && typeof h === 'object').map(h => Object.assign({}, h, { at: clampAt(h.at), by: user.name, byId: me }));
+  dd.history = [...oldH, ...fresh];
+  if (!live) {
+    dd.createdBy = user.name; dd.createdById = me; dd.createdAt = clampAt(dd.createdAt);
+    if (dd.status === 'cancelled') { if (!sv(dd.cancelReason).trim()) return false; dd.cancelledBy = user.name; dd.cancelledAt = clampAt(dd.cancelledAt); }
+    if (dd.status === 'entered') { dd.enteredBy = user.name; dd.enteredAt = clampAt(dd.enteredAt); }
+    return true;
+  }
+  if (live.status === 'cancelled') return false;                   // đã hủy: khóa hẳn, không bỏ hủy
+  ['createdAt', 'createdBy', 'createdById', 'demo'].forEach(k => { if (k in live) dd[k] = live[k]; else delete dd[k]; });
+  const from = live.status in INV_RANK ? INV_RANK[live.status] : 1;
+  if (dd.status === 'cancelled') {
+    if (!sv(dd.cancelReason).trim()) return false;
+    if (live.status === 'entered' && !boss) return false;           // đã nhập hệ thống: chỉ Trưởng khoa hủy được
+    dd.cancelledBy = user.name; dd.cancelledById = me; dd.cancelledAt = t;
+  } else if (dd.status != null) {
+    const to = INV_RANK[dd.status];
+    if (to < from && !(live.status === 'received' && dd.status === 'no_invoice') && !boss) return false; // không lùi trạng thái
+    if (dd.status === 'entered' && live.status !== 'entered') { dd.enteredBy = user.name; dd.enteredAt = t; }
+    if (dd.status === 'entered' && live.status === 'entered') { dd.enteredBy = live.enteredBy; dd.enteredAt = live.enteredAt; }
+  }
+  const diff = Object.keys(INV_LOCK).filter(k => invVal(live, k) !== invVal(dd, k));
+  if (diff.length && from >= INV_RANK.handed && !boss) return false; // đã bàn giao NVD / đã nhập: khóa nội dung
+  if (diff.length) dd.history.push({ at: t, by: user.name, byId: me, srv: 1, action: 'Thay đổi: ' + diff.map(k => k === 'lines' ? 'dòng hàng' : `${INV_LOCK[k]} ${short(live[k])} → ${short(dd[k])}`).join(' · ') });
+  return true;
+}
+
 /**
  * Kiểm tra + chuẩn hóa 1 bản ghi gửi lên theo quyền của người gửi. Sửa x.d tại chỗ (đóng dấu người gửi, lấy thông tin thuốc gốc).
  * → true (nhận) / false (từ chối: trả về bản trên máy chủ, máy gửi tự lấy lại).
@@ -97,7 +195,8 @@ function vet(x, user, prev, drugs) {
     const keys = new Set([...Object.keys(live), ...Object.keys(dd)]);
     return [...keys].every(k => RECON.has(k) || same(live[k], dd[k])); // đơn của người khác: chỉ được đánh dấu đối soát
   }
-  if (x.c === 'loans') return SAFE_CODE.test(String(dd.group || dd.code || '')) && (!dd.code || SAFE_CODE.test(String(dd.code)));
+  if (x.c === 'loans') return SAFE_CODE.test(String(dd.group || dd.code || '')) && (!dd.code || SAFE_CODE.test(String(dd.code))) && vetLoan(dd, live, user);
+  if (x.c === 'invoices') return vetInvoice(dd, live, user);
   if (x.c === 'audit') { dd.userId = me; dd.user = user.name; return true; }
   if (x.c === 'seq') return prev ? dd.v <= +prev.num + SEQ_STEP : dd.v <= SEQ_NEW_MAX;
   return true;

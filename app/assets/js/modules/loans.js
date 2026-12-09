@@ -704,7 +704,7 @@
     if (l.confirmedAt) ev.push({ at: l.confirmedAt, t: 'Bên cho vay xác nhận đã giao', d: `${esc(l.confirmedBy)} · ${VM.fmtDT(l.confirmedAt)}` });
     if (l.sapExport) ev.push({ at: l.sapExport.at, t: 'Xuất file điều chuyển SAP', d: `${esc(l.sapExport.by)} · ${VM.fmtDT(l.sapExport.at)} · SL ${num(l.sapExport.qty)} · ${l.sapExport.how === 'copy' ? 'copy' : 'Excel'}` });
     (l.edits || []).forEach(e => ev.push({ at: e.at, t: 'Sửa thông số', d: `${esc(e.by)} · ${VM.fmtDT(e.at)} · ${esc(e.what)}` }));
-    (l.returns || []).forEach(r => ev.push({ at: r.at, t: `Gạch sổ ${num(r.qty)} ${u}`, d: `${esc(r.by)} · ${VM.fmtDT(r.at)}${r.ref ? ` · CT SAP <span class="mono">${esc(r.ref)}</span>` : ''}${r.note ? ' · ' + esc(r.note) : ''}` }));
+    (l.returns || []).forEach(r => ev.push({ at: r.at, t: `Gạch sổ ${num(r.qty)} ${u}`, d: `${esc(r.by)}${r.acct && r.acct !== r.by ? ` (tài khoản ${esc(r.acct)} ghi)` : ''} · ${VM.fmtDT(r.at)}${r.ref ? ` · CT SAP <span class="mono">${esc(r.ref)}</span>` : ''}${r.note ? ' · ' + esc(r.note) : ''}` }));
     ev.sort((a, b) => String(a.at).localeCompare(String(b.at)));
     const out = ev.map(x => Object.assign({ on: true }, x));
     if (s === 'cancelled') out.push({ on: false, t: 'Đã hủy', d: `${esc(l.cancelledBy || '')} · ${VM.fmtDT(l.cancelledAt)} · ${esc(l.cancelReason || '')}` });
@@ -789,6 +789,7 @@
     VM.ui.modal({
       title: 'Sửa thông số', sub: `${esc(group(l))} · ${esc(l.name)}`, ic: 'edit',
       body: `<div class="form-grid">
+        <div class="field c6 half"><label for="eQty">Số lượng (${esc(unitL(l.unit))})</label><input class="input num" id="eQty" inputmode="numeric" autocomplete="off" value="${l.qty}">${l.qty - remaining(l) > 0 ? `<small class="hint">Đã gạch ${num(l.qty - remaining(l))} – không nhỏ hơn số này</small>` : ''}</div>
         <div class="field c6 half"><label>Mã SAP</label><input class="input mono" id="eSap" value="${esc(l.sap || '')}"></div>
         <div class="field c6 half"><label>Số lô</label><input class="input mono" id="eLot" value="${esc(l.lot || '')}"></div>
         <div class="field c6 half"><label for="eExp">Hạn dùng (DATE)</label><input class="input mono" id="eExp" autocomplete="off" inputmode="numeric" value="${l.expiry ? VM.ddmmyy(l.expiry) : ''}" placeholder="DDMMYY, VD 221126"><small class="hint" id="eExpHint">${expHint(l.expiry)}</small></div>
@@ -801,17 +802,20 @@
         const expIn = q('#eExp'), expHintEl = q('#eExpHint');
         expIn.oninput = () => { expIn.classList.remove('bad'); expHintEl.textContent = expHint(expIn.value); };
         expIn.onblur = () => { const d = VM.parseDate(expIn.value.trim()); if (d) { expIn.value = VM.ddmmyy(d); expHintEl.textContent = expHint(d); } };
-        el.querySelectorAll('#eSap, #eLot, #eExp, #eNote').forEach(i => { i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); q('[data-ok]').click(); } }; });
+        el.querySelectorAll('#eQty, #eSap, #eLot, #eExp, #eNote').forEach(i => { i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); q('[data-ok]').click(); } }; });
         q('[data-ok]').onclick = () => {
           const expV = expIn.value.trim(), exp = VM.parseDate(expV);
           if (expV && !exp) { expIn.classList.add('bad'); expIn.focus(); expIn.select(); expHintEl.textContent = 'Chưa đọc được – gõ DDMMYY, VD 221126'; return VM.ui.toast('Hạn dùng chưa đọc được – gõ DDMMYY (VD 221126) hoặc dd/mm/yyyy', 'warn', 4000); }
-          const nv = { sap: q('#eSap').value.trim(), lot: q('#eLot').value.trim(), expiry: exp, note: q('#eNote').value.trim() };
-          const labels = { sap: 'mã SAP', lot: 'số lô', expiry: 'hạn dùng', note: 'ghi chú' };
+          const qtyV = q('#eQty').value.trim(), qty = Number(qtyV), done = l.qty - remaining(l);
+          if (!/^\d{1,7}$/.test(qtyV) || qty < Math.max(1, done)) { q('#eQty').classList.add('bad'); q('#eQty').focus(); q('#eQty').select(); return VM.ui.toast(done > 0 ? `Số lượng phải từ ${num(done)} (đã gạch sổ) trở lên` : 'Số lượng phải là số nguyên ≥ 1', 'warn', 4000); }
+          const nv = { qty: String(qty), sap: q('#eSap').value.trim(), lot: q('#eLot').value.trim(), expiry: exp, note: q('#eNote').value.trim() };
+          const labels = { qty: 'số lượng', sap: 'mã SAP', lot: 'số lô', expiry: 'hạn dùng', note: 'ghi chú' };
+          const old = { qty: l.qty };
           const changed = Object.keys(nv).filter(k => String(l[k] || '').slice(0, k === 'expiry' ? 10 : undefined) !== nv[k]);
           if (!changed.length) { close(); return; }
-          changed.forEach(k => { l[k] = nv[k]; });
+          changed.forEach(k => { l[k] = k === 'qty' ? qty : nv[k]; });
           if (changed.includes('lot') || changed.includes('expiry')) l.lotSrc = 'manual'; // dược sĩ đã soát với hộp thật
-          const what = changed.map(k => labels[k]).join(', '), by = VM.store.currentUser().name;
+          const what = changed.map(k => k === 'qty' ? `số lượng ${num(+old.qty)} → ${num(qty)}` : labels[k]).join(', '), by = VM.store.currentUser().name;
           (l.edits = l.edits || []).push({ at: VM.iso(), by, what });
           VM.store.log('Sửa thông số mã vay', 'Sổ vay', `${l.name} · ${what}`, l.code);
           VM.store.save('loan-edit'); close(); refresh();

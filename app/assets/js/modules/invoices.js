@@ -11,6 +11,8 @@
   let selected = new Set();
   const isPending = i => ['no_invoice', 'received', 'handed'].includes(i.status);
   const me = () => (VM.store.currentUser() || {}).name || '';
+  // Đã bàn giao NVD / đã nhập hệ thống: khóa nội dung (số HĐ, NCC, tiền, dòng hàng) – chỉ người có quyền cancel_any (Trưởng khoa) sửa được; máy chủ cũng chặn (api/sync.js vetInvoice)
+  const locked = i => i.status === 'handed' || i.status === 'entered';
   const histPush = (inv, action) => { inv.history = inv.history || []; inv.history.push({ at: VM.iso(), by: me(), action }); };
 
   // ---------- Sổ Ngoại trú / Nội trú theo FILE QUYẾT TOÁN (core/settle.js) ----------
@@ -438,6 +440,7 @@
   const blankLine = () => ({ id: VM.uid('ln_'), code: '', name: '', country: '', lot: '', expiry: '', unit: '', qty: 1, price: 0, discount: 0, taxRate: 5 });
   function openEditor(id, opts = {}) {
     const src = id ? find(id) : null;
+    if (src && locked(src) && !VM.store.can('cancel_any')) return VM.ui.toast('Hóa đơn đã bàn giao NVD / đã nhập hệ thống – chỉ Trưởng khoa sửa được', 'warn', 4000);
     const d = src ? JSON.parse(JSON.stringify(src)) : { id: '', book: f.book || 'OPD', receivedAt: VM.ymd(), supplier: '', invoiceNo: '', invoiceDate: VM.ymd(), refNo: '', prNo: '', poNo: '', itemCount: '', receivedBy: me(), pharmacyReceiver: '', subtotal: '', tax: '', total: '', lines: [], status: 'received', note: '' };
     const bt = opts.batch || null; // đang đối chiếu một đơn trong lô "Quét hàng loạt"
     if (bt) { d.book = bt.book || ''; d.receivedAt = bt.receivedAt; }
@@ -797,7 +800,7 @@
           ${nx ? `<li class="cur"><span class="tdot"></span><b>Tiếp theo: ${nx.label}</b></li>` : ''}</ul></div></div>`,
       foot: `${i.status !== 'entered' && i.status !== 'cancelled' ? `<button class="btn danger" data-cancel style="margin-right:auto">${icon('x', 's')} Hủy</button>` : '<span style="margin-right:auto"></span>'}
         <button class="btn" data-print>${icon('printer', 's')} Phiếu bàn giao</button>
-        ${i.status !== 'cancelled' ? `<button class="btn" data-edit>${icon('edit', 's')} Sửa</button>` : ''}
+        ${i.status !== 'cancelled' && (!locked(i) || VM.store.can('cancel_any')) ? `<button class="btn" data-edit>${icon('edit', 's')} Sửa</button>` : ''}
         ${nx ? `<button class="btn primary" data-next>${icon(nx.ic, 's')} ${nx.label}</button>` : ''}`,
       onMount(el, close) {
         const b = s => el.querySelector(s);
@@ -809,7 +812,7 @@
         if (b('[data-cancel]')) b('[data-cancel]').onclick = async () => {
           const r = await VM.ui.confirm({ title: 'Hủy hóa đơn này?', message: 'Chỉ hủy khi ghi nhầm / trả hàng. Bản ghi vẫn được giữ lại.', ok: 'Hủy hóa đơn', danger: true, input: { label: 'Lý do', required: true } });
           if (!r) return;
-          i.status = 'cancelled'; i.cancelReason = r; histPush(i, 'Hủy – ' + r);
+          i.status = 'cancelled'; i.cancelReason = r; i.cancelledBy = me(); i.cancelledAt = VM.iso(); histPush(i, 'Hủy – ' + r);
           VM.store.log('Hủy hóa đơn', 'Sổ hóa đơn', r, i.invoiceNo); VM.store.save('invoice-cancel'); close(); draw();
         };
       },

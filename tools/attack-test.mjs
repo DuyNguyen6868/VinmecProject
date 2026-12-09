@@ -191,6 +191,117 @@ await step('A5', 'Hợp lệ', 'Dược sĩ đánh dấu "Đã nhập OH/SAP" ch
   return (await sdata('sales', 's_sp3')).recon === 'done';
 });
 
+// ---------- A6. Sổ vay: gọi thẳng api/sync sửa nội dung (09/12/2026) ----------
+// Khoa chọn: ai có quyền Sổ vay cũng sửa được nội dung mã vay (kể cả số lượng) – nhưng máy chủ ghi lại ai sửa gì, không gạch quá số vay,
+// không sửa / bớt lần gạch sổ cũ, không đổi người tạo, không bỏ hủy, hủy phải có lý do.
+const L = async id => sdata('loans', id);
+await step('A6', 'Tấn công', 'Gạch sổ quá số lượng vay (vay 5, gạch 99)', async () => {
+  const cur = await L('l_real');
+  await push(D2, [{ c: 'loans', id: 'l_real', d: Object.assign({}, cur, { returns: [{ id: 'r_big', at: today, qty: 99, ref: '', by: 'DS Hai', note: '' }] }) }]);
+  const s = await L('l_real');
+  return { pass: (s.returns || []).length === 0, note: `số lần gạch trên máy chủ: ${(s.returns || []).length}` };
+});
+await step('A6', 'Hợp lệ', 'Gạch sổ một phần (2/5) vẫn lưu, máy chủ ghi tài khoản thực hiện', async () => {
+  const cur = await L('l_real');
+  await push(D1, [{ c: 'loans', id: 'l_real', d: Object.assign({}, cur, { confirmedAt: today, confirmedBy: 'Người cho vay', returns: [{ id: 'r_ok', at: today, qty: 2, ref: '4900001', by: 'DS Một', note: '' }] }) }]);
+  const s = await L('l_real'), r = (s.returns || [])[0];
+  return { pass: s.returns.length === 1 && r.qty === 2 && r.acctId === 'DS01', note: r ? `gạch ${r.qty}, tài khoản ${r.acctId}` : 'không có lần gạch' };
+});
+await step('A6', 'Tấn công', 'Sửa / bớt lần gạch sổ cũ (2 → 0) và xóa khỏi danh sách', async () => {
+  const cur = await L('l_real');
+  await push(D2, [{ c: 'loans', id: 'l_real', d: Object.assign({}, cur, { returns: [Object.assign({}, cur.returns[0], { qty: 0 })] }) }]);
+  await push(D2, [{ c: 'loans', id: 'l_real', d: Object.assign({}, await L('l_real'), { returns: [] }) }]);
+  const s = await L('l_real');
+  return { pass: s.returns.length === 1 && s.returns[0].qty === 2, note: s.returns.map(r => r.qty).join(',') };
+});
+await step('A6', 'Tấn công', 'Sửa số lượng vay nhỏ hơn số đã gạch (5 → 1, đã gạch 2)', async () => {
+  await push(D2, [{ c: 'loans', id: 'l_real', d: Object.assign({}, await L('l_real'), { qty: 1 }) }]);
+  return { pass: (await L('l_real')).qty === 5, note: 'số lượng trên máy chủ: ' + (await L('l_real')).qty };
+});
+await step('A6', 'Hợp lệ', 'Dược sĩ khác sửa số lượng 5 → 6 vẫn được – máy chủ ghi tên người sửa + giá trị cũ → mới', async () => {
+  await push(D2, [{ c: 'loans', id: 'l_real', d: Object.assign({}, await L('l_real'), { qty: 6 }) }]);
+  const s = await L('l_real'), e = (s.edits || []).slice(-1)[0];
+  return { pass: s.qty === 6 && e && e.byId === 'DS02' && /số lượng: 5 → 6/.test(e.what), note: e ? `${e.by}: ${e.what}` : 'không có dòng sửa' };
+});
+await step('A6', 'Tấn công', 'Sửa ghi chú nhưng ghi lịch sử giả tên Trưởng khoa (và không khai sửa gì)', async () => {
+  const cur = await L('l_real');
+  await push(D2, [{ c: 'loans', id: 'l_real', d: Object.assign({}, cur, { note: 'đổi lén', edits: [...cur.edits, { at: today, by: 'TK Thử', what: 'không có gì' }] }) }]);
+  const s = await L('l_real'), fake = s.edits.some(e => e.by === 'TK Thử'), e = s.edits.slice(-1)[0];
+  return { pass: s.note === 'đổi lén' && !fake && e.byId === 'DS02' && /ghi chú/.test(e.what), note: fake ? 'có dòng giả tên TK' : `${e.by}: ${e.what}` };
+});
+await step('A6', 'Tấn công', 'Đổi người tạo / giờ tạo mã vay', async () => {
+  await push(D2, [{ c: 'loans', id: 'l_real', d: Object.assign({}, await L('l_real'), { createdBy: 'TK Thử', createdAt: '2020-01-01T00:00:00.000Z' }) }]);
+  const s = await L('l_real');
+  return { pass: s.createdBy !== 'TK Thử' && s.createdAt === today, note: `người tạo ${s.createdBy}, lúc ${s.createdAt}` };
+});
+await step('A6', 'Tấn công', 'Tạo mã vay mới ghi người tạo là người khác', async () => {
+  await push(D2, [{ c: 'loans', id: 'l_who', d: loan('l_who', 'VAY-20261130-005') }]); // loan() ghi createdBy 'DS01'
+  const s = await L('l_who');
+  return { pass: s && s.createdById === 'DS02' && s.createdBy === 'DS Hai', note: s ? 'người tạo: ' + s.createdBy : 'không lưu được' };
+});
+await step('A6', 'Tấn công', 'Hủy thuốc trong mã vay không có lý do', async () => {
+  await push(D2, [{ c: 'loans', id: 'l_who', d: Object.assign({}, await L('l_who'), { cancelled: true, cancelReason: '' }) }]);
+  return { pass: !(await L('l_who')).cancelled };
+});
+await step('A6', 'Hợp lệ', 'Hủy có lý do vẫn được – người hủy do máy chủ ghi (không nhận tên máy gửi)', async () => {
+  await push(D2, [{ c: 'loans', id: 'l_who', d: Object.assign({}, await L('l_who'), { cancelled: true, cancelReason: 'ghi nhầm', cancelledBy: 'TK Thử' }) }]);
+  const s = await L('l_who');
+  return { pass: s.cancelled && s.cancelledById === 'DS02', note: `hủy: ${s.cancelled}, người hủy ${s.cancelledBy}` };
+});
+await step('A6', 'Tấn công', 'Bỏ hủy / sửa thuốc đã hủy', async () => {
+  await push(D1, [{ c: 'loans', id: 'l_who', d: Object.assign({}, await L('l_who'), { cancelled: false, qty: 50 }) }]);
+  const s = await L('l_who');
+  return { pass: s.cancelled === true && s.qty === 5, note: `hủy: ${s.cancelled}, SL ${s.qty}` };
+});
+
+// ---------- A7. Sổ hóa đơn: gọi thẳng api/sync sửa nội dung (09/12/2026) ----------
+const I = async id => sdata('invoices', id);
+await step('A7', 'Hợp lệ', 'Dược sĩ sửa hóa đơn chưa bàn giao (tổng tiền) vẫn được – máy chủ ghi lại đã đổi gì', async () => {
+  await push(D1, [{ c: 'invoices', id: 'i_atk', d: Object.assign({}, await I('i_atk'), { total: 1200000 }) }]);
+  const s = await I('i_atk'), h = s.history.slice(-1)[0];
+  return { pass: s.total === 1200000 && h && h.byId === 'DS01' && /tổng tiền/.test(h.action), note: h ? `${h.by}: ${h.action}` : '' };
+});
+await step('A7', 'Hợp lệ', 'Bàn giao NVD vẫn được – dòng lịch sử ghi giả tên bị đổi thành người gửi', async () => {
+  const cur = await I('i_atk');
+  await push(D1, [{ c: 'invoices', id: 'i_atk', d: Object.assign({}, cur, { status: 'handed', nvdReceiver: 'NVD thử', nvdAt: today, history: [...cur.history, { at: today, by: 'TK Thử', action: 'Bàn giao NVD – NVD thử' }] }) }]);
+  const s = await I('i_atk'), h = s.history.find(x => /Bàn giao/.test(x.action));
+  return { pass: s.status === 'handed' && h && h.by === 'DS Một', note: h ? 'lịch sử ghi: ' + h.by : 'không có dòng bàn giao' };
+});
+await step('A7', 'Tấn công', 'Dược sĩ sửa số HĐ / tổng tiền / dòng hàng của hóa đơn đã bàn giao', async () => {
+  await push(D2, [{ c: 'invoices', id: 'i_atk', d: Object.assign({}, await I('i_atk'), { invoiceNo: '9999', total: 1, lines: [{ name: 'thêm', qty: 1, amount: 1 }] }) }]);
+  const s = await I('i_atk');
+  return { pass: s.invoiceNo === '0001' && s.total === 1200000 && !(s.lines || []).length, note: `số HĐ ${s.invoiceNo}, tổng ${s.total}` };
+});
+await step('A7', 'Tấn công', 'Lùi trạng thái hóa đơn (đã bàn giao → đã nhận) để mở khóa', async () => {
+  await push(D2, [{ c: 'invoices', id: 'i_atk', d: Object.assign({}, await I('i_atk'), { status: 'received' }) }]);
+  return { pass: (await I('i_atk')).status === 'handed', note: 'trạng thái: ' + (await I('i_atk')).status };
+});
+await step('A7', 'Hợp lệ', 'Trưởng khoa sửa số HĐ sau bàn giao vẫn được – lịch sử ghi "số HĐ 0001 → 0002"', async () => {
+  await push(TK, [{ c: 'invoices', id: 'i_atk', d: Object.assign({}, await I('i_atk'), { invoiceNo: '0002' }) }]);
+  const s = await I('i_atk'), h = s.history.slice(-1)[0];
+  return { pass: s.invoiceNo === '0002' && /số HĐ 0001 → 0002/.test(h.action) && h.byId === 'TK01', note: `${h.by}: ${h.action}` };
+});
+await step('A7', 'Hợp lệ', 'Dược sĩ đánh dấu "Đã nhập hệ thống" – người nhập do máy chủ ghi', async () => {
+  await push(D2, [{ c: 'invoices', id: 'i_atk', d: Object.assign({}, await I('i_atk'), { status: 'entered', enteredBy: 'TK Thử', grNo: '5000123' }) }]);
+  const s = await I('i_atk');
+  return { pass: s.status === 'entered' && s.enteredBy === 'DS Hai' && s.grNo === '5000123', note: `${s.status}, người nhập ${s.enteredBy}` };
+});
+await step('A7', 'Tấn công', 'Dược sĩ hủy hóa đơn đã nhập hệ thống', async () => {
+  await push(D2, [{ c: 'invoices', id: 'i_atk', d: Object.assign({}, await I('i_atk'), { status: 'cancelled', cancelReason: 'thử' }) }]);
+  return { pass: (await I('i_atk')).status === 'entered' };
+});
+await step('A7', 'Hợp lệ', 'Hủy hóa đơn chưa bàn giao (có lý do) vẫn được', async () => {
+  const inv = { id: 'i_atk2', book: 'OPD', supplier: 'NCC thử', invoiceNo: '0003', status: 'received', history: [] };
+  await push(D1, [{ c: 'invoices', id: inv.id, d: inv }]);
+  await push(D1, [{ c: 'invoices', id: inv.id, d: Object.assign({}, await I(inv.id), { status: 'cancelled', cancelReason: 'trả hàng' }) }]);
+  const s = await I(inv.id);
+  return { pass: s.status === 'cancelled' && s.cancelledBy === 'DS Một', note: `${s.status} · ${s.cancelledBy}` };
+});
+await step('A7', 'Tấn công', 'Bỏ hủy hóa đơn đã hủy (kể cả Trưởng khoa)', async () => {
+  await push(TK, [{ c: 'invoices', id: 'i_atk2', d: Object.assign({}, await I('i_atk2'), { status: 'received' }) }]);
+  return { pass: (await I('i_atk2')).status === 'cancelled' };
+});
+
 // Đăng nhập sai: kẻ tấn công ở IP 203.0.113.x
 const tries = async (user, ip, n) => { const r = []; for (let i = 0; i < n; i++) { const x = await login(user, ip, 'Sai-mat-khau-' + i); r.push(x.status + ' ' + String(x.data && x.data.error || '').replace(/\d+ phút/, 'N phút')); } return r; };
 await step('A4', 'Tấn công', 'Người ngoài nhập sai 5 lần → khóa được dược sĩ đang làm ở quầy', async () => {
