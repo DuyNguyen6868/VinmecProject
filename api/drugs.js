@@ -31,10 +31,11 @@ export function clean(x) {
   if (!Array.isArray(x.units) || !x.units.length || x.units.length > 6) return { error: `${code}: cần 1–6 đơn vị tính` };
   const units = [];
   for (const u of x.units) {
-    const n = str(u && u.name, 20), factor = Number(u && u.factor), price = Number(u && u.price);
+    const n = str(u && u.name, 20), factor = Number(u && u.factor), price = Math.round(Number(u && u.price) * 1000) / 1000;
     if (!n) return { error: `${code}: thiếu tên đơn vị tính` };
     if (!Number.isInteger(factor) || factor < 1 || factor > 100000) return { error: `${code}: hệ số quy đổi của “${n}” không hợp lệ` };
-    if (!Number.isInteger(price) || price <= 0 || price > 1e10) return { error: `${code}: giá của “${n}” không hợp lệ` };
+    // Giá tới 3 chữ số thập phân (10/12/2026): số lẻ hơn được làm tròn 3 số (sai số dấu phẩy động của trình duyệt), không từ chối
+    if (!Number.isFinite(price) || price <= 0 || price > 1e10) return { error: `${code}: giá của “${n}” không hợp lệ` };
     if (units.some(v => v.name.toLowerCase() === n.toLowerCase())) return { error: `${code}: đơn vị “${n}” bị trùng` };
     if (units.some(v => v.factor === factor)) return { error: `${code}: hai đơn vị có cùng hệ số ${factor}` };
     units.push({ name: n, factor, price });

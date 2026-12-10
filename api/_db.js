@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SCHEMA_VERSION = '3'; // 2 (23/11/2026): vai trò admin + bảng phân quyền theo cơ sở (facilities.perms); 3 (25/11/2026): đồng bộ dữ liệu giữa các máy (sync_head, sync_rows)
+const SCHEMA_VERSION = '4'; // 2 (23/11/2026): vai trò admin + bảng phân quyền theo cơ sở (facilities.perms); 3 (25/11/2026): đồng bộ dữ liệu giữa các máy (sync_head, sync_rows); 4 (10/12/2026): giá bán tới 3 chữ số thập phân (drug_units.price NUMERIC)
 
 // Cơ sở mặc định. Chỉ OCP2 đang dùng được; các cơ sở khác bật sau khi có dữ liệu (npm run users -- facility --code … --enable).
 export const FACILITIES = [
@@ -38,10 +38,10 @@ const DDL = [
     default_unit TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS drugs_gtin ON drugs (gtin)`,
-  // Đơn vị tính của từng thuốc: factor = số ĐVT nhỏ nhất trong 1 đơn vị (ĐVT nhỏ nhất có factor 1), price = giá bán (đồng)
+  // Đơn vị tính của từng thuốc: factor = số ĐVT nhỏ nhất trong 1 đơn vị (ĐVT nhỏ nhất có factor 1), price = giá bán (đồng, tới 3 số lẻ)
   `CREATE TABLE IF NOT EXISTS drug_units (
     drug_id TEXT NOT NULL REFERENCES drugs(id) ON DELETE CASCADE, name TEXT NOT NULL,
-    factor INTEGER NOT NULL CHECK (factor >= 1), price INTEGER NOT NULL CHECK (price >= 0), PRIMARY KEY (drug_id, name))`,
+    factor INTEGER NOT NULL CHECK (factor >= 1), price NUMERIC(16,3) NOT NULL CHECK (price >= 0), PRIMARY KEY (drug_id, name))`,
   // Nhật ký danh mục: ai thêm / sửa thuốc nào, lúc nào, từ cơ sở nào
   `CREATE TABLE IF NOT EXISTS drug_log (
     id TEXT PRIMARY KEY, drug_id TEXT NOT NULL, code TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL,
@@ -145,8 +145,12 @@ async function upgrade(d) {
     await d.run(`ALTER TABLE facilities ADD COLUMN IF NOT EXISTS perms TEXT NOT NULL DEFAULT ''`);
     await d.run(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check`);
     await d.run(`ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'head', 'pharmacist'))`);
+    // schema 4: INTEGER → NUMERIC(16,3) để giữ giá lẻ (VD 96377.125). Giá cũ là số nguyên nên đổi kiểu không mất gì; đã là numeric thì bỏ qua.
+    const t = await d.all(`SELECT data_type FROM information_schema.columns WHERE table_name = 'drug_units' AND column_name = 'price'`);
+    if (t[0] && t[0].data_type !== 'numeric') await d.run(`ALTER TABLE drug_units ALTER COLUMN price TYPE NUMERIC(16,3)`);
     return;
   }
+  // SQLite: cột INTEGER cũ vẫn lưu được số lẻ (kiểu REAL), không cần dựng lại bảng drug_units.
   const cols = await d.all(`PRAGMA table_info(facilities)`);
   if (!cols.some(c => c.name === 'perms')) await d.run(`ALTER TABLE facilities ADD COLUMN perms TEXT NOT NULL DEFAULT ''`);
   // SQLite không sửa được CHECK → dựng lại bảng users (giữ nguyên id nên sessions vẫn trỏ đúng)

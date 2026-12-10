@@ -16,7 +16,9 @@
   }
   const saveDraft = () => localStorage.setItem(draftKey(), JSON.stringify(draft));
 
-  const total = () => VM.sum(draft.items, i => i.qty * i.price);
+  // Đơn giá tới 3 số lẻ → thành tiền từng dòng giữ 3 số lẻ; tổng khách phải trả (tiền mặt / QR) làm tròn tới đồng (10/12/2026)
+  const lineTotal = i => VM.r3(i.qty * i.price);
+  const total = () => Math.round(VM.sum(draft.items, lineTotal));
   function usedBase(productId, exceptKey) { return VM.sum(draft.items.filter(i => i.productId === productId && i.key !== exceptKey), i => i.qty * i.factor); }
   function lineIssue(it) {
     if (it.special) return null;
@@ -180,7 +182,7 @@
         <span class="tag ${p.category}">${esc(VM.store.catOf(p).short)}</span>
         <span class="pr-nm"><b>${esc(p.name)}</b>${iss ? `<small class="pr-iss ${iss.level}">${esc(iss.text)}</small>` : ''}<small class="xd">${esc(p.code)}${VM.store.TRACK_STOCK ? ' · tồn ' + esc(VM.store.stockText(p)) : ''}</small></span>
         ${qty > 1 ? `<span class="qtyb">×${qty}</span>` : ''}
-        <span class="pr-pr">${money(u.price)}<small>/${esc(u.name.toLowerCase())}</small></span></button>`;
+        <span class="pr-pr">${VM.priceText(u.price)}<small>/${esc(u.name.toLowerCase())}</small></span></button>`;
     }).join('') : `<div class="pr-empty">${icon('search', 'l')}<b>Không tìm thấy “${esc(q)}”</b>Thử gõ không dấu, tên hoạt chất hoặc mã SAP${cat ? ', hoặc chọn “Tất cả”' : ''}.</div>`;
     $$('[data-i]', el).forEach(b => b.onclick = () => pick(+b.dataset.i));
   }
@@ -245,7 +247,7 @@
             ${iss ? `<small class="cr-iss">⚠ ${esc(iss)}</small>` : ''}
           </div>
           <div class="stepper"><button data-dec="${it.key}" aria-label="Giảm">${icon('minus', 's')}</button><input inputmode="numeric" value="${it.qty}" data-qty="${it.key}" aria-label="Số lượng"><button data-inc="${it.key}" aria-label="Tăng">${icon('plus', 's')}</button></div>
-          <span class="cr-total">${money(it.qty * it.price)}</span>
+          <span class="cr-total">${VM.priceText(lineTotal(it))}</span>
           <button class="btn ghost icon sm c-del" data-del="${it.key}" aria-label="Xóa ${esc(it.name)}">${icon('x', 's')}</button>
         </div>`;
       }).join('');
@@ -311,7 +313,7 @@
         <div class="field c12"><label>Tên hàng <span class="req">*</span></label><input class="input" name="name" placeholder="VD: Băng thun cổ tay size M"></div>
         <div class="field c6 half"><label>Đơn vị tính</label>${VM.ui.unitPick('Viên', 'name="unit"')}</div>
         <div class="field c6 half"><label>Số lượng <span class="req">*</span></label><input class="input" name="qty" inputmode="numeric" value="1"></div>
-        <div class="field c6"><label>Đơn giá (đ) <span class="req">*</span></label><input class="input" name="price" inputmode="numeric"></div>
+        <div class="field c6"><label>Đơn giá (đ) <span class="req">*</span></label><input class="input" name="price" inputmode="decimal"></div>
         <div class="field c6"><label>Tên người bán</label><input class="input" name="seller" list="staffList" value="${esc(u.name)}"><datalist id="staffList">${VM.ui.staffOptions()}</datalist></div>
       </div><div class="err hidden" id="spErr" style="margin-top:10px"></div>`,
       foot: `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('plus', 's')} Thêm vào giỏ</button>`,
@@ -320,7 +322,7 @@
         setTimeout(() => el.querySelector('[name=name]').focus(), 30);
         el.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.querySelector('[data-ok]').click(); } }));
         el.querySelector('[data-ok]').onclick = () => {
-          const d = VM.ui.formData(el), qty = Math.floor(VM.parseNum(d.qty)), price = Math.round(VM.parseNum(d.price));
+          const d = VM.ui.formData(el), qty = Math.floor(VM.parseNum(d.qty)), price = VM.parsePrice(d.price);
           const err = !d.name ? 'Nhập tên hàng' : qty <= 0 ? 'Số lượng phải > 0' : !(price > 0) ? 'Nhập đơn giá' : '';
           const err2 = err || (!d.unit ? 'Chọn hoặc gõ đơn vị tính' : '');
           if (err2) { const e = el.querySelector('#spErr'); e.textContent = err2; e.classList.remove('hidden'); return; }
@@ -478,13 +480,13 @@
     const u = VM.store.currentUser();
     const st = S();
     const code = VM.store.orderCode(false);
-    const items = draft.items.map(i => ({ productId: i.productId, code: i.code, sap: i.sap, name: i.name, lot: i.lot, store: i.store, unit: i.unit, factor: i.factor, qty: i.qty, price: i.price, listPrice: i.listPrice, total: i.qty * i.price, special: !!i.special, seller: i.seller || '' }));
-    const sale = { id: VM.uid('s_'), code, createdAt: VM.iso(), paidAt: VM.iso(), sellerId: u.id, sellerName: u.name, customer: draft.customer.trim(), dob: parseDob(draft.dob) || '', items, total: VM.sum(items, i => i.total), payment, given: payment === 'cash' ? given : null, status: 'paid', recon: 'pending' };
+    const items = draft.items.map(i => ({ productId: i.productId, code: i.code, sap: i.sap, name: i.name, lot: i.lot, store: i.store, unit: i.unit, factor: i.factor, qty: i.qty, price: i.price, listPrice: i.listPrice, total: lineTotal(i), special: !!i.special, seller: i.seller || '' }));
+    const sale = { id: VM.uid('s_'), code, createdAt: VM.iso(), paidAt: VM.iso(), sellerId: u.id, sellerName: u.name, customer: draft.customer.trim(), dob: parseDob(draft.dob) || '', items, total: Math.round(VM.sum(items, i => i.total)), payment, given: payment === 'cash' ? given : null, status: 'paid', recon: 'pending' };
     items.forEach(i => {
       if (i.special) return;
       const p = VM.store.product(i.productId);
       if (p) { p.stock = Math.max(0, p.stock - i.qty * i.factor); p.updatedAt = VM.iso(); }
-      if (i.price !== i.listPrice) VM.store.log('Sửa giá khi bán', 'Bán lẻ', `${i.name}: ${money(i.listPrice)} → ${money(i.price)}/${i.unit}`, code);
+      if (i.price !== i.listPrice) VM.store.log('Sửa giá khi bán', 'Bán lẻ', `${i.name}: ${VM.priceText(i.listPrice)} → ${VM.priceText(i.price)}/${i.unit}`, code);
     });
     st.sales.push(sale);
     VM.store.log('Bán hàng', 'Bán lẻ', `${items.length} mặt hàng · ${money(sale.total)} · ${payment === 'qr' ? 'QR' : 'Tiền mặt'}`, code);
@@ -594,7 +596,7 @@
       title: 'Xác nhận mặt hàng nghe được', sub: `“${esc(text)}” – kiểm tra từng dòng trước khi thêm vào giỏ.`, ic: 'mic',
       body: `<div class="voice-rows">${rows.map((r, i) => r.matches.length ? `<div class="voice-row" data-r="${i}">
           <input type="checkbox" checked data-on aria-label="Chọn">
-          <div style="min-width:0"><select class="select" data-p>${r.matches.map(p => `<option value="${p.id}">${esc(p.name)} – ${money(((r.unit && unitsOf(p).find(u => VM.normalize(u.name) === r.unit)) || defUnit(p)).price)}</option>`).join('')}</select><div class="heard">Nghe: “${esc(r.q)}”</div></div>
+          <div style="min-width:0"><select class="select" data-p>${r.matches.map(p => `<option value="${p.id}">${esc(p.name)} – ${VM.priceText(((r.unit && unitsOf(p).find(u => VM.normalize(u.name) === r.unit)) || defUnit(p)).price)}</option>`).join('')}</select><div class="heard">Nghe: “${esc(r.q)}”</div></div>
           <div class="stepper"><button type="button" data-d>${icon('minus', 's')}</button><input data-q inputmode="numeric" value="${r.qty}"><button type="button" data-i>${icon('plus', 's')}</button></div></div>`
         : `<div class="voice-row miss"><span>${icon('alert', 's')}</span><div>Không khớp mặt hàng nào với “${esc(r.q)}”</div><span></span></div>`).join('')}</div>`,
       foot: `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('plus', 's')} Thêm vào giỏ <span class="kbd">Enter</span></button>`,

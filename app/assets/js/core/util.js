@@ -11,6 +11,9 @@ window.VM = window.VM || {};
   const nf = new Intl.NumberFormat('vi-VN');
   const money = n => nf.format(Math.round(Number(n) || 0)) + ' đ';
   const num = n => nf.format(Number(n) || 0);
+  // Giá bán: giữ tới 3 chữ số thập phân (VD 96.377,125 đ – khoa yêu cầu 10/12/2026). Tiền phải trả (tổng đơn) vẫn tròn đồng – money().
+  const r3 = n => Math.round((Number(n) || 0) * 1000) / 1000;
+  const priceText = n => nf.format(r3(n)) + ' đ';
 
   // ---- Dates (stored as ISO strings; expiry stored as yyyy-mm-dd) ----
   const now = () => new Date();
@@ -133,6 +136,15 @@ window.VM = window.VM || {};
   const sum = (arr, f) => arr.reduce((s, x) => s + (Number(f ? f(x) : x) || 0), 0);
   const fileStamp = () => { const d = new Date(); return `${ymd(d)}_${pad(d.getHours())}${pad(d.getMinutes())}`; };
   const parseNum = v => { if (typeof v === 'number') return v; const s = String(v ?? '').replace(/\s|đ/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'); const n = parseFloat(s); return isNaN(n) ? 0 : n; };
+  // Giá (≤ 3 số lẻ): ô số Excel; chữ kiểu Việt Nam "96.377,125" / "12.500"; kiểu Anh "96,377.125" / "96377.125" (≥ 4 chữ số trước dấu chấm
+  // thì dấu chấm không thể là dấu nghìn). "1.250" vẫn hiểu là 1250 như trước. parseNum đọc "96377.125" thành 96377125 nên không dùng cho giá.
+  const parsePrice = v => {
+    if (typeof v === 'number') return r3(v);
+    const s = String(v ?? '').replace(/\s|đ|vnđ|vnd/gi, '');
+    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return r3(parseFloat(s.replace(/,/g, '')));
+    if (/^\d{4,}\.\d+$/.test(s) || /^\d+\.(\d{1,2}|\d{4,})$/.test(s)) return r3(parseFloat(s));
+    return r3(parseNum(s));
+  };
 
   // ---- Barcode: GS1 (DataMatrix trên hộp thuốc) & EAN ----
   // Nhận "(01)08930000000012(17)270131(10)AB12" hoặc chuỗi thô "0108930000000012172701311 0AB12<GS>21..."
@@ -182,5 +194,5 @@ window.VM = window.VM || {};
   // hoặc mở qua npm run dev / chay.bat (tools/dev.mjs chèn <meta name="vm-app-api">; trước 30/11/2026 là thẻ script nội tuyến gán VM_APP_API, CSP chặn)
   const isHosted = () => window.VM_APP_API === true || !!document.querySelector('meta[name="vm-app-api"]') || (location.protocol === 'https:' && !isLocalUrl(location.href));
 
-  Object.assign(VM, { isHosted, $, $$, esc, icon, pad, money, num, now, iso, ymd, fmtDate, ddmmyy, fmtTime, fmtDT, daysUntil, hoursSince, ago, parseDate, normalize, fuzzyScore, search, uid, initials, debounce, download, sum, fileStamp, parseNum, gs1, gtinKey, gtinCheck, isLocalUrl, copyText, copyCells, tsv });
+  Object.assign(VM, { isHosted, $, $$, esc, icon, pad, money, num, now, iso, ymd, fmtDate, ddmmyy, fmtTime, fmtDT, daysUntil, hoursSince, ago, parseDate, normalize, fuzzyScore, search, uid, initials, debounce, download, sum, fileStamp, parseNum, parsePrice, r3, priceText, gs1, gtinKey, gtinCheck, isLocalUrl, copyText, copyCells, tsv });
 })(window.VM);

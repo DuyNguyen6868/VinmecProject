@@ -108,7 +108,7 @@
           <dt>Đối soát OH/SAP</dt><dd>${s.recon === 'done' ? `Đã nhập (${esc(s.reconBy || '')} · ${VM.fmtDT(s.reconAt)})` : 'Chưa nhập'}</dd></dl>
         <div class="card"><div class="table-wrap"><table class="t"><thead><tr><th>Mặt hàng</th><th>Lô</th><th>ĐVT</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th></tr></thead><tbody>
         ${s.items.map(i => `<tr><td><div class="t-title">${esc(i.name)}</div><div class="t-sub mono">${esc(i.code)}${i.sap ? ' · SAP ' + esc(i.sap) : ''}${i.special ? ' · Người bán: ' + esc(i.seller) : ''}</div></td><td class="mono">${esc(i.lot || '—')}</td><td>${esc(i.unit)}</td><td class="num">${i.qty}</td>
-          <td class="num">${money(i.price)}${i.price !== i.listPrice ? `<div class="t-sub">Giá DM ${money(i.listPrice)}</div>` : ''}</td><td class="num strong">${money(i.total)}</td></tr>`).join('')}
+          <td class="num">${VM.priceText(i.price)}${i.price !== i.listPrice ? `<div class="t-sub">Giá DM ${VM.priceText(i.listPrice)}</div>` : ''}</td><td class="num strong">${VM.priceText(i.total)}</td></tr>`).join('')}
         </tbody><tfoot><tr><td colspan="5" class="num strong">Tổng cộng</td><td class="num strong" style="color:var(--primary-700);font-size:16px">${money(s.total)}</td></tr></tfoot></table></div></div>`,
       foot: `${canCancel ? `<button class="btn danger" data-cancel style="margin-right:auto">${icon('undo', 's')} Hủy đơn</button>` : ''}
         ${s.status === 'paid' && s.recon !== 'done' ? `<button class="btn" data-recon>${icon('check', 's')} Đã nhập OH/SAP</button>` : ''}

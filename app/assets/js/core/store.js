@@ -471,7 +471,7 @@
     if (!kind) return p.units;
     const has = u => p.units.some(x => deacc(x.name) === deacc(u.name) || x.factor === u.factor);
     const extra = packSpec(p.name, kind).filter(u => !has(u));
-    return extra.length ? p.units.concat(extra.map(u => ({ name: u.name, factor: u.factor, price: Math.round((+base.price || 0) * u.factor), pack: true }))) : p.units;
+    return extra.length ? p.units.concat(extra.map(u => ({ name: u.name, factor: u.factor, price: VM.r3((+base.price || 0) * u.factor), pack: true }))) : p.units;
   }
   // Nhãn ĐVT kèm quy đổi: "Hộp (35 viên)"
   const unitLabel = (u, base) => u.factor > 1 && base ? `${u.name} (${VM.num(u.factor)} ${String(base.name).toLowerCase()})` : u.name;

@@ -96,7 +96,7 @@
     let hi = -1, keys = [];
     for (let i = 0; i < Math.min(sh.rows.length, 15); i++) { const k = (sh.rows[i] || []).map(VM.catalog.headKey); if (k.includes('code') && k.includes('name')) { hi = i; keys = k; break; } }
     const pc = keys.indexOf('p1');
-    const priced = hi < 0 || pc < 0 ? 0 : sh.rows.slice(hi + 1).filter(r => r && String(r[pc] ?? '').trim() && VM.parseNum(String(r[pc]).replace(/,/g, '')) > 0).length;
+    const priced = hi < 0 || pc < 0 ? 0 : sh.rows.slice(hi + 1).filter(r => r && String(r[pc] ?? '').trim() && VM.parsePrice(r[pc]) > 0).length;
     const li = VM.loanCat.info(), head = isHead(), loanOk = canLoan();
     VM.ui.modal({
       title: 'Cập nhật danh mục từ file', ic: 'upload', size: 'lg', sub: `${esc(file.name)}${sh.name ? ' · sheet ' + esc(sh.name) : ''}`,
@@ -141,7 +141,7 @@
           <div class="field c4"><label>Nhóm hàng</label><select class="select" id="aoCat">${Object.entries(CAT).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select><span class="hint" id="aoCatH"></span></div>
           <div class="field c8"><label>Tên thuốc, nồng độ, hàm lượng <span class="req">*</span></label><input class="input" id="aoName" autocomplete="off"></div>
           <div class="field c4"><label>Đơn vị tính</label>${VM.ui.unitPick('Viên', 'id="aoUnit"')}</div>
-          <div class="field c4"><label>Giá bán gồm VAT (đ)</label><input class="input num" id="aoPrice" inputmode="numeric" placeholder="Trống nếu chưa có"></div>
+          <div class="field c4"><label>Giá bán gồm VAT (đ)</label><input class="input num" id="aoPrice" inputmode="decimal" placeholder="Trống nếu chưa có"></div>
           <div class="c8 md-steps">
             <label class="md-opt ${loanOk ? '' : 'off'}"><input type="checkbox" id="aoLoan" ${loanOk ? 'checked' : 'disabled'}><span><b>Danh mục thuốc vay</b><small>Dùng ngay khi tạo mã vay${loanOk ? '' : ' – cần quyền Sổ vay'}</small></span></label>
             <label class="md-opt ${addOk ? '' : 'off'}"><input type="checkbox" id="aoRetail" ${addOk ? '' : 'disabled'}><span><b>Danh mục hàng bán lẻ</b><small>${head ? 'Mở form Danh mục điền sẵn để kiểm tra rồi lưu (cần giá bán)' : addOk ? 'Lưu lên hệ thống – mọi máy tự nhận (cần giá bán; thuốc đã có thì nhờ Trưởng khoa sửa)' : 'Chưa được cấp quyền thêm thuốc'}</small></span></label>
@@ -158,10 +158,10 @@
           g('#aoCatH').textContent = k ? 'Tự chọn theo mã OH' : '';
           if (ex && !g('#aoName').value.trim()) { g('#aoName').value = ex.name; if (ex.sap && ex.sap !== ex.code) g('#aoSap').value = ex.sap; }
         };
-        g('#aoPrice').oninput = () => { if (addOk && VM.parseNum(g('#aoPrice').value) > 0) g('#aoRetail').checked = true; };
+        g('#aoPrice').oninput = () => { if (addOk && VM.parsePrice(g('#aoPrice').value) > 0) g('#aoRetail').checked = true; };
         g('[data-x]').onclick = () => close();
         g('[data-ok]').onclick = () => {
-          const r = { code: g('#aoCode').value.trim(), sap: g('#aoSap').value.trim(), name: g('#aoName').value.trim(), unit: g('#aoUnit').value.trim(), price: Math.round(VM.parseNum(g('#aoPrice').value)) || '', category: g('#aoCat').value };
+          const r = { code: g('#aoCode').value.trim(), sap: g('#aoSap').value.trim(), name: g('#aoName').value.trim(), unit: g('#aoUnit').value.trim(), price: VM.parsePrice(g('#aoPrice').value) || '', category: g('#aoCat').value };
           const errs = [];
           if (!r.code) errs.push('Nhập mã OH');
           if (!r.name) errs.push('Nhập tên thuốc');

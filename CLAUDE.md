@@ -351,6 +351,7 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
 **Quy tắc quan trọng:**
 
 - **TẠM TẮT tồn / lô / HSD** (28/11/2026, góp ý của khoa): `TRACK_STOCK = false` trong `core/store.js` (xuất `VM.store.TRACK_STOCK`). Lý do: danh mục nhập từ file của khoa không có tồn / HSD → mọi thuốc "Hết hàng", Bán hàng không chọn được. Khi tắt: `sellable(p)` = chỉ cần đang bán, `productIssue(p)` chỉ còn "Ngừng bán"; Bán hàng không chặn vượt tồn, không pill tồn thấp, giỏ không hiện lô / HSD / tồn; Danh mục ẩn cột Tồn / Hạn dùng / Số lô, bộ lọc "Cần chú ý" (`#/catalog/alert` → Đang bán), nút Điều chỉnh tồn, ô tồn / HSD / lô / tồn tối thiểu trong form (lưu giữ nguyên giá trị cũ; Dược sĩ chỉ xem, nút Đóng); nhập Excel không bắt HSD, ẩn ô "Cập nhật cả số lượng tồn"; Tổng quan không nhắc hết hàng / cận hạn. Bán vẫn trừ `stock` (không âm), Sổ vay / xuất Excel giữ nguyên. **Bật lại:** đổi thành `true` – mọi chỗ trên hiện lại.
+- **Giá bán tới 3 chữ số thập phân** (10/12/2026, khoa yêu cầu – VD `96.377,125 đ`): `units[].price` lưu số làm tròn 3 số lẻ (`VM.r3`), **không** làm tròn về đồng nữa. Đọc giá luôn dùng `VM.parsePrice` (ô số Excel; chữ kiểu Việt Nam `96.377,125`, kiểu Anh `96,377.125` / `96377.125`; `1.250` vẫn = 1250), **không** dùng `parseNum` cho giá (nó đọc `96377.125` thành 96377125). Hiện đơn giá bằng `VM.priceText` (giữ số lẻ), `money()` vẫn tròn đồng cho tổng. Bán hàng: thành tiền từng dòng = `r3(SL × đơn giá)`, **tổng đơn (tiền mặt / QR) làm tròn tới đồng**. Máy chủ: `drug_units.price` NUMERIC(16,3) (schema 4; Postgres tự `ALTER COLUMN`, SQLite cột cũ vẫn lưu được số lẻ), `api/drugs` làm tròn 3 số lẻ, từ chối giá ≤ 0 sau làm tròn. Ô nhập giá `inputmode="decimal"`.
 - **Tồn kho** luôn tính theo **đơn vị nhỏ nhất** (`factor = 1`). Số lượng bán × `factor` sẽ trừ vào `stock`. Hủy đơn thì cộng trả lại.
 - **Mã chứng từ:**
   - Đơn bán: `ORD-yyyymmdd-<mã quầy>-0001`. Mỗi máy phải đặt **mã quầy riêng** để không trùng mã.
@@ -617,6 +618,11 @@ Mức cảnh báo của `backup.status()`:
   - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools, và khi mất mạng sửa được số TK trên mã QR của máy đó (cần chạm vào máy: khóa màn hình 15 phút, kết thúc ca khi rời quầy). `api/sync` kiểm tra quyền theo loại bản ghi + các quy tắc ở §4 "Máy chủ kiểm tra từng bản ghi"; ngoài các quy tắc đó máy chủ vẫn tin nội dung bản ghi do máy đã đăng nhập gửi lên (VD người có quyền `loans` sửa được số lượng / lô của dòng vay chưa hủy, người có `invoices` sửa được hóa đơn chưa bàn giao – theo ý khoa, nhưng mọi lần sửa đều được máy chủ ghi tên người sửa + giá trị cũ → mới).
 
 ## 8. Nhật ký thay đổi
+
+### 10/12/2026 – Giá bán giữ tới 3 chữ số thập phân
+
+- Khoa dùng giá lẻ (VD giá gồm VAT 96377,4 / 96377,125 từ bảng giá ngoại trú); trước đó mọi chỗ nhập giá (`Math.round`) và cột `drug_units.price INTEGER` làm tròn về đồng. Xem §4 "Giá bán tới 3 chữ số thập phân". **Deploy `api/` cùng `app/`**: máy chủ cũ trả 400 "giá không hợp lệ" cho giá lẻ. Hóa đơn NCC (Sổ hóa đơn) không đổi.
+- Kiểm tra: `parsePrice` 15 trường hợp; `api/drugs` trên SQLite tạm 6/6 (tạo / đọc lại 96377.125, sai số dấu phẩy động, giá tròn thành 0 bị từ chối); trình duyệt (dev.mjs + SQLite tạm, Playwright): Bán hàng hiện `96.377,125 đ/ống`, 2 ống thành tiền `192.754,25 đ`, tổng + hộp thanh toán `192.754 đ`, Danh mục + Danh mục chung hiện giá lẻ, không lỗi JS; `npm run attack` 55/55. **Chưa chạy trên Neon thật** (bước `ALTER COLUMN … NUMERIC` chạy ở lần gọi API đầu sau deploy).
 
 ### 09/12/2026 – Máy chủ kiểm tra từng thao tác ở Sổ vay và Sổ hóa đơn (nhánh `Duy`)
 
