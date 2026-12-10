@@ -313,7 +313,7 @@
         <div class="field c12"><label>Tên hàng <span class="req">*</span></label><input class="input" name="name" placeholder="VD: Băng thun cổ tay size M"></div>
         <div class="field c6 half"><label>Đơn vị tính</label>${VM.ui.unitPick('Viên', 'name="unit"')}</div>
         <div class="field c6 half"><label>Số lượng <span class="req">*</span></label><input class="input" name="qty" inputmode="numeric" value="1"></div>
-        <div class="field c6"><label>Đơn giá (đ) <span class="req">*</span></label><input class="input" name="price" inputmode="decimal"></div>
+        <div class="field c6"><label>Đơn giá (đ) <span class="req">*</span></label><input class="input" name="price" data-price inputmode="decimal"></div>
         <div class="field c6"><label>Tên người bán</label><input class="input" name="seller" list="staffList" value="${esc(u.name)}"><datalist id="staffList">${VM.ui.staffOptions()}</datalist></div>
       </div><div class="err hidden" id="spErr" style="margin-top:10px"></div>`,
       foot: `<button class="btn" data-x>Hủy</button><button class="btn primary" data-ok>${icon('plus', 's')} Thêm vào giỏ</button>`,
@@ -322,8 +322,8 @@
         setTimeout(() => el.querySelector('[name=name]').focus(), 30);
         el.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.querySelector('[data-ok]').click(); } }));
         el.querySelector('[data-ok]').onclick = () => {
-          const d = VM.ui.formData(el), qty = Math.floor(VM.parseNum(d.qty)), price = VM.parsePrice(d.price);
-          const err = !d.name ? 'Nhập tên hàng' : qty <= 0 ? 'Số lượng phải > 0' : !(price > 0) ? 'Nhập đơn giá' : '';
+          const d = VM.ui.formData(el), qty = Math.floor(VM.parseNum(d.qty)), price = VM.priceIn(d.price);
+          const err = !d.name ? 'Nhập tên hàng' : qty <= 0 ? 'Số lượng phải > 0' : isNaN(price) ? 'Đơn giá – ' + VM.ui.PRICE_BAD.charAt(0).toLowerCase() + VM.ui.PRICE_BAD.slice(1) : !(price > 0) ? 'Nhập đơn giá' : '';
           const err2 = err || (!d.unit ? 'Chọn hoặc gõ đơn vị tính' : '');
           if (err2) { const e = el.querySelector('#spErr'); e.textContent = err2; e.classList.remove('hidden'); return; }
           draft.items.push({ key: VM.uid('c'), special: true, productId: '', code: 'DACBIET', sap: '', name: d.name, lot: '', store: '', unit: d.unit, factor: 1, qty, price, listPrice: price, seller: d.seller });

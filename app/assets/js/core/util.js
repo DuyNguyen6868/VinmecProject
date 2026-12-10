@@ -136,14 +136,49 @@ window.VM = window.VM || {};
   const sum = (arr, f) => arr.reduce((s, x) => s + (Number(f ? f(x) : x) || 0), 0);
   const fileStamp = () => { const d = new Date(); return `${ymd(d)}_${pad(d.getHours())}${pad(d.getMinutes())}`; };
   const parseNum = v => { if (typeof v === 'number') return v; const s = String(v ?? '').replace(/\s|đ/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'); const n = parseFloat(s); return isNaN(n) ? 0 : n; };
-  // Giá (≤ 3 số lẻ): ô số Excel; chữ kiểu Việt Nam "96.377,125" / "12.500"; kiểu Anh "96,377.125" / "96377.125" (≥ 4 chữ số trước dấu chấm
-  // thì dấu chấm không thể là dấu nghìn). "1.250" vẫn hiểu là 1250 như trước. parseNum đọc "96377.125" thành 96377125 nên không dùng cho giá.
+  // Giá dược sĩ gõ trong app – quy ước Việt Nam (khoa chọn 10/12/2026): dấu "." CHỈ ngăn cách hàng nghìn, dấu "," CHỈ đứng trước phần lẻ.
+  // "2.906" = 2906 · "2,906" = 2,906 · "96.377,125" = "96377,125" = 96377,125. Sai dạng ("96377.125", "1.25", "1,250,000") → NaN để form báo lỗi,
+  // không đoán. Trống → 0. Phần lẻ quá 3 số được làm tròn 3 số.
+  const priceIn = v => {
+    if (typeof v === 'number') return r3(v);
+    const s = String(v ?? '').replace(/\s|đ|vnđ|vnd/gi, '');
+    if (!s) return 0;
+    const m = /^(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d+))?$/.exec(s);
+    return m ? r3(parseFloat(m[1].replace(/\./g, '') + (m[2] ? '.' + m[2] : ''))) : NaN;
+  };
+  // Giá đọc từ file (Excel / CSV): ô số giữ nguyên; ô chữ theo đúng quy ước Việt Nam như priceIn ("2,906" = 2,906 – trước 10/12/2026 đọc thành 2906).
+  // Chỉ chữ KHÔNG THỂ là kiểu Việt Nam mới đọc kiểu Anh: "1,250,000" (≥ 2 dấu phẩy), "96,377.125" (phẩy trước chấm), "96377.125" / "12.5".
+  // parseNum đọc "96377.125" thành 96377125 nên không dùng cho giá.
   const parsePrice = v => {
     if (typeof v === 'number') return r3(v);
     const s = String(v ?? '').replace(/\s|đ|vnđ|vnd/gi, '');
-    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return r3(parseFloat(s.replace(/,/g, '')));
-    if (/^\d{4,}\.\d+$/.test(s) || /^\d+\.(\d{1,2}|\d{4,})$/.test(s)) return r3(parseFloat(s));
+    if (/^\d{1,3}(,\d{3}){2,}(\.\d+)?$|^\d{1,3}(,\d{3})+\.\d+$/.test(s)) return r3(parseFloat(s.replace(/,/g, '')));
+    const vn = priceIn(s);
+    if (!isNaN(vn)) return vn;
+    if (/^\d+\.\d+$/.test(s)) return r3(parseFloat(s));
     return r3(parseNum(s));
+  };
+  // Số tiền bằng chữ: 2906 → "Hai nghìn chín trăm lẻ sáu đồng"; 96377.125 → "Chín mươi sáu nghìn ba trăm bảy mươi bảy phẩy một trăm hai mươi lăm đồng"
+  const DIG = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
+  const read3 = (n, full) => { // n 0–999; full = có nhóm lớn hơn đứng trước → đọc cả "không trăm", "lẻ"
+    const h = Math.floor(n / 100), t = Math.floor(n / 10) % 10, u = n % 10, w = [];
+    if (full || h) w.push(DIG[h], 'trăm');
+    if (t === 0) { if (u && (full || h)) w.push('lẻ'); } else if (t === 1) w.push('mười'); else w.push(DIG[t], 'mươi');
+    if (u) w.push(u === 1 && t >= 2 ? 'mốt' : u === 4 && t >= 2 ? 'tư' : u === 5 && t >= 1 ? 'lăm' : DIG[u]);
+    return w.join(' ');
+  };
+  const intWords = (n, full) => {
+    if (n >= 1e9) { const lo = n % 1e9; return intWords(Math.floor(n / 1e9), full) + ' tỷ' + (lo ? ' ' + intWords(lo, true) : ''); }
+    const g = [Math.floor(n / 1e6), Math.floor(n / 1e3) % 1000, n % 1000], unit = ['triệu', 'nghìn', ''], out = [];
+    g.forEach((x, i) => { if (x) { out.push(read3(x, full || out.length > 0) + (unit[i] ? ' ' + unit[i] : '')); } });
+    return out.join(' ') || 'không';
+  };
+  const moneyWords = n => {
+    n = Math.abs(r3(n));
+    const [a, b] = n.toFixed(3).split('.'), frac = b.replace(/0+$/, '');
+    let s = intWords(+a, false);
+    if (frac) { const lead = frac.match(/^0*/)[0].length; s += ' phẩy ' + [...Array(lead).fill('không'), ...(lead < frac.length ? [read3(+frac.slice(lead), false)] : [])].join(' '); }
+    return s.charAt(0).toUpperCase() + s.slice(1) + ' đồng';
   };
 
   // ---- Barcode: GS1 (DataMatrix trên hộp thuốc) & EAN ----
@@ -194,5 +229,5 @@ window.VM = window.VM || {};
   // hoặc mở qua npm run dev / chay.bat (tools/dev.mjs chèn <meta name="vm-app-api">; trước 30/11/2026 là thẻ script nội tuyến gán VM_APP_API, CSP chặn)
   const isHosted = () => window.VM_APP_API === true || !!document.querySelector('meta[name="vm-app-api"]') || (location.protocol === 'https:' && !isLocalUrl(location.href));
 
-  Object.assign(VM, { isHosted, $, $$, esc, icon, pad, money, num, now, iso, ymd, fmtDate, ddmmyy, fmtTime, fmtDT, daysUntil, hoursSince, ago, parseDate, normalize, fuzzyScore, search, uid, initials, debounce, download, sum, fileStamp, parseNum, parsePrice, r3, priceText, gs1, gtinKey, gtinCheck, isLocalUrl, copyText, copyCells, tsv });
+  Object.assign(VM, { isHosted, $, $$, esc, icon, pad, money, num, now, iso, ymd, fmtDate, ddmmyy, fmtTime, fmtDT, daysUntil, hoursSince, ago, parseDate, normalize, fuzzyScore, search, uid, initials, debounce, download, sum, fileStamp, parseNum, parsePrice, priceIn, moneyWords, r3, priceText, gs1, gtinKey, gtinCheck, isLocalUrl, copyText, copyCells, tsv });
 })(window.VM);

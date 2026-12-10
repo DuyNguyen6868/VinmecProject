@@ -158,6 +158,9 @@ svg.i.l{width:24px;height:24px}
 .input:hover,.select:hover{border-color:#b9c6d1}
 .input:focus,.select:focus,.textarea:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 4px rgba(11,122,117,.14)}
 .input.invalid{border-color:var(--danger);box-shadow:0 0 0 4px rgba(198,40,40,.1)}
+.price-say{display:block;font-size:11.5px;line-height:1.35;color:var(--muted);margin-top:3px;white-space:normal}
+.price-say:empty{display:none}
+.price-say.bad{color:var(--danger);font-weight:600}
 .input[readonly]{background:var(--surface-2)}
 .input-icon{position:relative}
 .input-icon>svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--faint);pointer-events:none}

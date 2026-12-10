@@ -221,7 +221,7 @@
   }
 
   function unitRow(u = { name: '', factor: '', price: '' }) {
-    return `<tr><td>${VM.ui.unitPick(u.name, 'data-un', { label: 'Đơn vị lớn hơn' })}</td><td><input class="input num" data-uf inputmode="numeric" value="${esc(u.factor)}" placeholder="10"></td><td><input class="input num" data-up inputmode="decimal" value="${u.price === '' ? '' : num(u.price)}" placeholder="0"></td><td><button class="btn ghost icon sm" data-urm aria-label="Xóa đơn vị">${icon('trash', 's')}</button></td></tr>`;
+    return `<tr><td>${VM.ui.unitPick(u.name, 'data-un', { label: 'Đơn vị lớn hơn' })}</td><td><input class="input num" data-uf inputmode="numeric" value="${esc(u.factor)}" placeholder="10"></td><td><input class="input num" data-up data-price inputmode="decimal" value="${u.price === '' ? '' : num(u.price)}" placeholder="0"></td><td><button class="btn ghost icon sm" data-urm aria-label="Xóa đơn vị">${icon('trash', 's')}</button></td></tr>`;
   }
 
   // Form thêm / sửa: 10 trường như file mẫu; mã SAP, mã vạch, quy đổi ĐVT… gom trong "Thông tin thêm"
@@ -245,7 +245,7 @@
         <div class="field c4 half"><label>Kho</label><select class="select" name="store">${S().settings.stores.map(x => `<option value="${esc(x.code)}" ${x.code === d.store ? 'selected' : ''}>${esc(storeLabel(x.code))}</option>`).join('')}${S().settings.stores.some(x => x.code === d.store) ? '' : `<option value="${esc(d.store)}" selected>${esc(d.store)}</option>`}</select></div>
         <div class="field c4"><label>Hàm lượng</label><input class="input" name="strength" value="${esc(d.strength || '')}" placeholder="500mg · Hộp 60 viên"></div>
         <div class="field c4"><label>Đơn vị tính <span class="req">*</span></label>${VM.ui.unitPick(main.name, 'name="unit" id="pUnit"', { label: 'Đơn vị tính nhỏ nhất' })}</div>
-        <div class="field c4 half"><label>Giá bán (đ) <span class="req">*</span></label><input class="input num" name="price" inputmode="decimal" value="${main.price === '' ? '' : num(main.price)}" placeholder="0"></div>
+        <div class="field c4 half"><label>Giá bán (đ) <span class="req">*</span></label><input class="input num" name="price" data-price inputmode="decimal" value="${main.price === '' ? '' : num(main.price)}" placeholder="0"></div>
         ${T() ? `        <div class="field c4 half"><label>Số lượng tồn</label><input class="input num" name="stock" inputmode="numeric" value="${d.stock === '' ? '' : d.stock}" placeholder="0" ${p ? 'readonly title="Dùng nút Điều chỉnh tồn để thay đổi"' : ''}>${p ? '<button type="button" class="linkbtn hint" id="pAdj">' + icon('refresh', 's') + ' Điều chỉnh tồn (có lý do)</button>' : '<span class="hint">Tính theo đơn vị tính đã chọn</span>'}</div>
         <div class="field c6 half"><label>Hạn sử dụng <span class="req">*</span></label><input class="input" type="date" name="expiry" value="${esc(d.expiry)}"></div>
         <div class="field c6 half"><label>Số lô</label><input class="input mono" name="lot" value="${esc(d.lot)}"></div>` : ''}
@@ -276,14 +276,14 @@
           codeIn.addEventListener('input', () => { const c = catFromCode(codeIn.value); if (c && !picked) catIn.value = c; });
         }
         const rows = el.querySelector('#uRows'), defSel = el.querySelector('#defUnit'), unitIn = el.querySelector('#pUnit');
-        const extras = () => $$('tr', rows).map(tr => ({ name: tr.querySelector('[data-un]').value.trim(), factor: Math.floor(VM.parseNum(tr.querySelector('[data-uf]').value)) || 0, price: VM.parsePrice(tr.querySelector('[data-up]').value) })).filter(u => u.name || u.price);
+        const extras = () => $$('tr', rows).map(tr => ({ name: tr.querySelector('[data-un]').value.trim(), factor: Math.floor(VM.parseNum(tr.querySelector('[data-uf]').value)) || 0, price: VM.priceIn(tr.querySelector('[data-up]').value), raw: tr.querySelector('[data-up]').value.trim() })).filter(u => u.name || u.raw);
         const syncDef = () => {
           const cur = defSel.value || d.defaultUnit, names = [unitIn.value.trim(), ...extras().map(u => u.name)].filter(Boolean);
           defSel.innerHTML = names.map(n => `<option ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
           el.querySelector('#pBaseN').textContent = unitIn.value.trim() || 'ĐVT';
         };
         const bindRows = () => { $$('[data-urm]', rows).forEach(b => b.onclick = e => { e.preventDefault(); b.closest('tr').remove(); syncDef(); }); $$('[data-un]', rows).forEach(i => i.onchange = syncDef); };
-        el.querySelector('#uAdd').onclick = e => { e.preventDefault(); rows.insertAdjacentHTML('beforeend', unitRow()); VM.ui.bindUnitPick(rows); bindRows(); rows.lastElementChild.querySelector('select').focus(); };
+        el.querySelector('#uAdd').onclick = e => { e.preventDefault(); rows.insertAdjacentHTML('beforeend', unitRow()); VM.ui.bindUnitPick(rows); VM.ui.bindPrice(rows); bindRows(); rows.lastElementChild.querySelector('select').focus(); };
         unitIn.oninput = syncDef;
         bindRows(); syncDef();
         if (!p) setTimeout(() => el.querySelector('[name=name]').focus(), 30);
@@ -316,16 +316,18 @@
         }
         okBtn.onclick = async () => {
           const v = VM.ui.formData(el), errs = [];
-          const mainU = { name: String(v.unit || '').trim(), factor: 1, price: VM.parsePrice(v.price) };
-          const ex = extras(), units = [mainU, ...ex];
+          const mainU = { name: String(v.unit || '').trim(), factor: 1, price: VM.priceIn(v.price) };
+          const ex = extras().map(({ raw, ...u }) => u), units = [mainU, ...ex];
           if (!v.code) errs.push('Nhập mã hàng');
           else if (S().products.some(x => x.code.toLowerCase() === v.code.toLowerCase() && x !== p)) errs.push('Mã hàng đã tồn tại');
           if (!v.name) errs.push('Nhập tên hàng');
           if (!mainU.name) errs.push('Nhập đơn vị tính');
-          if (!(mainU.price > 0)) errs.push('Nhập giá bán');
+          if (isNaN(mainU.price)) errs.push('Giá bán – ' + VM.ui.PRICE_BAD.charAt(0).toLowerCase() + VM.ui.PRICE_BAD.slice(1));
+          else if (!(mainU.price > 0)) errs.push('Nhập giá bán');
           if (ex.some(u => !u.name)) errs.push('Đơn vị lớn hơn: thiếu tên');
           if (ex.some(u => u.factor < 2)) errs.push('Hệ số quy đổi của đơn vị lớn hơn phải ≥ 2');
-          if (ex.some(u => !(u.price > 0))) errs.push('Nhập giá cho mọi đơn vị');
+          if (ex.some(u => isNaN(u.price))) errs.push('Giá đơn vị lớn hơn – ' + VM.ui.PRICE_BAD.charAt(0).toLowerCase() + VM.ui.PRICE_BAD.slice(1));
+          else if (ex.some(u => !(u.price > 0))) errs.push('Nhập giá cho mọi đơn vị');
           if (new Set(units.map(u => u.name.toLowerCase())).size !== units.length) errs.push('Tên đơn vị bị trùng');
           if (T() && !v.expiry) errs.push('Nhập hạn sử dụng');
           v.gtin = String(v.gtin || '').trim();

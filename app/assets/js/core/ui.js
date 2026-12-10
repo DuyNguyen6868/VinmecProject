@@ -328,7 +328,7 @@
     stack.push(api);
     ov.querySelector('.close').onclick = () => close();
     ov.addEventListener('mousedown', e => { if (e.target === ov && dismissable) close(); });
-    bindUnitPick(ov);
+    bindUnitPick(ov); bindPrice(ov);
     if (onMount) onMount(ov, close);
     setTimeout(() => { const f = ov.querySelector('[autofocus]') || ov.querySelector('.modal-b input:not([type=hidden]):not([readonly]),.modal-b select,.modal-b textarea') || ov.querySelector('.modal-f .btn.primary'); f && f.focus(); }, 30);
     return api;
@@ -372,6 +372,30 @@
   const staffOptions = () => VM.store.state.staff.map(s => `<option value="${esc(s.name)}">`).join('');
   const storeOptions = (sel) => VM.store.state.settings.stores.map(s => `<option value="${esc(s.code)}" ${s.code === sel ? 'selected' : ''}>${esc(s.code)} – ${esc(s.name)}</option>`).join('');
 
+  // ---------- Ô nhập giá (dùng chung, 10/12/2026) ----------
+  // <input data-price>: dòng nhỏ ngay dưới ô cho biết app hiểu số vừa gõ thế nào ("= 2.906 đ · Hai nghìn chín trăm lẻ sáu đồng"),
+  // hoặc báo sai định dạng (dấu "." ngăn cách hàng nghìn, dấu "," trước phần lẻ – VM.priceIn). Rời ô thì viết lại cho gọn (96377,125 → 96.377,125).
+  // modal() tự gọi; nội dung vẽ sau (VD dòng ĐVT mới) gọi VM.ui.bindPrice(root).
+  const PRICE_BAD = 'Sai định dạng: dấu . ngăn cách hàng nghìn, dấu , trước phần lẻ (VD 2.906 hoặc 96.377,125)';
+  function bindPrice(root) {
+    root.querySelectorAll('input[data-price]').forEach(inp => {
+      if (inp.dataset.pbound) return;
+      inp.dataset.pbound = '1';
+      const say = document.createElement('span');
+      say.className = 'price-say';
+      say.setAttribute('aria-live', 'polite');
+      inp.insertAdjacentElement('afterend', say);
+      const show = () => {
+        const raw = inp.value.trim(), n = VM.priceIn(raw), bad = !!raw && isNaN(n);
+        say.classList.toggle('bad', bad);
+        inp.classList.toggle('invalid', bad);
+        say.textContent = !raw ? '' : bad ? PRICE_BAD : `= ${VM.priceText(n)} · ${VM.moneyWords(n)}`;
+      };
+      inp.addEventListener('input', show);
+      inp.addEventListener('blur', () => { const n = VM.priceIn(inp.value); if (inp.value.trim() && n > 0 && !inp.readOnly) { inp.value = VM.num(n); show(); } });
+      show();
+    });
+  }
   // ---------- Ô chọn đơn vị tính (dùng chung) ----------
   // Danh sách sổ xuống (mặc định Viên) + "Khác…" để tự gõ. Giá trị thật nằm trong ô <input> đi kèm (attrs: name / id / data-…),
   // nên code đọc form không phải đổi gì. Gọi bindUnitPick(root) sau khi chèn HTML.
@@ -502,5 +526,5 @@
     return o;
   }
 
-  VM.ui = { register, shell, route, go, rerender, teardown, renderNav, renderMe, renderBackupChip, renderSyncChip, toast, done, modal, confirm, print, pill, empty, staffOptions, storeOptions, formData, suggest, catBar, unitPick, bindUnitPick, UNITS, exportRange, rangeOf, get current() { return current; }, modules, allowed, firstAllowed };
+  VM.ui = { register, shell, route, go, rerender, teardown, renderNav, renderMe, renderBackupChip, renderSyncChip, toast, done, modal, confirm, print, pill, empty, staffOptions, storeOptions, formData, suggest, catBar, unitPick, bindUnitPick, bindPrice, PRICE_BAD, UNITS, exportRange, rangeOf, get current() { return current; }, modules, allowed, firstAllowed };
 })(window.VM);
