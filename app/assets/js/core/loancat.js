@@ -70,17 +70,53 @@
 
   // ---------- lưu ----------
   const PART_BYTES = 180000;
-  function save(x) {
+  // Ghi lại toàn bộ danh mục (bản ghi mới, chia phần) – dùng chung cho Thay file và Thêm vào danh mục hiện có
+  function write(x) {
     const s = S(), at = VM.iso(), by = (VM.store.currentUser() || {}).name || '', stamp = 'lc_' + Date.now().toString(36);
-    const old = info();
     s.loanCatalog = [];
     let part = [], size = 0, p = 0;
     const flush = () => { if (!part.length) return; p++; s.loanCatalog.push({ id: stamp + '_' + p, file: x.file, sheet: x.sheet || '', part: p, at, by, rows: part }); part = []; size = 0; };
     x.rows.forEach(r => { const z = JSON.stringify(r).length + 1; if (size + z > PART_BYTES) flush(); part.push(r); size += z; });
     flush();
+  }
+  function save(x) {
+    const old = info();
+    write(x);
     VM.store.log(old ? 'Thay danh mục thuốc vay' : 'Tải danh mục thuốc vay', 'Sổ vay', `${x.file}${x.sheet ? ' / ' + x.sheet : ''} · ${x.rows.length} thuốc${old ? ` (thay ${old.file} · ${old.n} thuốc)` : ''}`);
     VM.store.save('loancat');
     return x.rows.length;
+  }
+  const rowOf = it => it.sap && it.sap !== it.code ? [it.code, it.name, it.unit, it.sap] : [it.code, it.name, it.unit];
+  /** Thêm thuốc trong file VÀO danh mục đang dùng (10/12/2026, yêu cầu của khoa) thay vì thay cả danh mục:
+      - mã chưa có → thêm (cuối danh mục);
+      - mã đã có → lấy bản mới trong file (tên mới; ĐVT / mã SAP trong file trống thì giữ của bản cũ);
+      - thuốc cũ không có trong file → giữ nguyên.
+      → { rows: danh mục sau khi gộp, added: [dòng], renamed: [{code, from, to}], changed: n (đổi ĐVT / mã SAP, cùng tên), same: n } */
+  function mergePlan(fileRows) {
+    const old = items(), pos = new Map(), rows = old.map(rowOf);
+    old.forEach((it, i) => pos.set(keyOf(it.code), i));
+    const out = { rows, added: [], renamed: [], changed: 0, same: 0 };
+    fileRows.forEach(r => {
+      const k = keyOf(r[0]), i = pos.get(k);
+      if (i === undefined) { pos.set(k, rows.length); rows.push(r); out.added.push(r); return; }
+      const o = old[i], unit = r[2] || o.unit, sap = r[3] || (o.sap !== o.code ? o.sap : '');
+      const nr = rowOf({ code: String(r[0]), name: r[1], unit, sap });
+      if (r[1] !== o.name) out.renamed.push({ code: o.code, from: o.name, to: r[1] });
+      else if (unit !== o.unit || (sap || o.code) !== o.sap) out.changed++;
+      else { out.same++; return; }
+      rows[i] = nr;
+    });
+    return out;
+  }
+  function merge(x) {
+    const old = info(), plan = mergePlan(x.rows);
+    if (!plan.added.length && !plan.renamed.length && !plan.changed) return plan;
+    write({ file: old ? old.file : x.file, sheet: old ? old.sheet : x.sheet, rows: plan.rows });
+    VM.store.log('Thêm thuốc vào danh mục thuốc vay từ file', 'Danh mục chung',
+      `${x.file}${x.sheet ? ' / ' + x.sheet : ''}: ${plan.added.length} thuốc mới, ${plan.renamed.length} đổi tên, ${plan.changed} đổi ĐVT / mã SAP · còn ${plan.rows.length} thuốc`
+      + (plan.renamed.length ? ' · ' + plan.renamed.slice(0, 10).map(x => `${x.code}: ${x.from} → ${x.to}`).join('; ') + (plan.renamed.length > 10 ? '…' : '') : ''));
+    VM.store.save('loancat');
+    return plan;
   }
   /** Thêm / sửa 1 thuốc lẻ (Khác → Danh mục chung, 08/12/2026) mà không cần tải lại cả file.
       Ghi vào phần cuối của danh mục đang dùng (cùng `at` để idx() vẫn coi là 1 file); phần đầy thì mở phần mới. Mã đã có → thay dòng đó.
@@ -296,5 +332,5 @@
     });
   }
 
-  VM.loanCat = { readFile, parseSheet, save, addOne, remove, info, items, find, forProduct, productOf, scan, search, open, waiting, catOf };
+  VM.loanCat = { readFile, parseSheet, save, mergePlan, merge, addOne, remove, info, items, find, forProduct, productOf, scan, search, open, waiting, catOf };
 })(window.VM);
