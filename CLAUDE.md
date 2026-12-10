@@ -383,7 +383,7 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
   - Nút **Danh mục vay** (`#lCat`, kèm số thuốc; viền vàng khi chưa có) trên màn đầu Sổ vay, `#/loans/catalog` mở thẳng hộp; màn tạo mã vay có link "tải file danh mục" khi chưa có. Ai có quyền **Sổ vay** đều tải / thay / bỏ được (người dùng chọn 28/11/2026); máy chủ chặn theo quyền `loans`.
   - File của khoa có 4 cột `Mã thuốc / Tên thuốc / Đơn vị tính / Đã có mã QR` → **chỉ lấy 3 cột đầu**, cột khác bị bỏ, không lưu (hộp xem trước liệt kê). .xlsx (sheet đầu tiên có tiêu đề) hoặc .csv; dòng tiêu đề tìm trong 15 dòng đầu, tiêu đề song ngữ nhiều dòng được. Bỏ dòng thiếu mã / tên, mã trùng giữ dòng đầu (báo theo số dòng Excel thật); thiếu ĐVT vẫn nhận – khi tạo mã vay app hỏi ĐVT (mặc định Viên). File mới **thay** danh mục cũ (snapshot trước), ghi nhật ký.
   - **Tải 1 lần, mọi máy cùng cơ sở tự nhận** (đồng bộ `loanCatalog` qua `api/sync`); chỉ tải lại khi danh mục thay đổi. Hộp ghi "Đã lưu trên hệ thống – mọi máy cùng cơ sở tự nhận", nút đổi tên "Thay bằng file mới"; mở hộp là hỏi máy chủ ngay (`VM.sync.run()`) và tự vẽ lại khi bản mới về. Máy mới đăng nhập chưa tải xong lần đầu (`VM.sync.pulling()` / `VM.loanCat.waiting()`) → nút "Danh mục vay …" + hộp "Đang tải danh mục thuốc vay từ máy chủ…", **không** viền vàng nhắc tải file; mất mạng / lỗi đồng bộ thì hộp nhắc danh mục sẽ tự về khi có mạng.
-  - **"Mã thuốc" = mã SAP = mã OH** (khoa xác nhận, trùng mã hàng ở Danh mục hàng): thuốc lấy từ danh mục vay ghi mã đó vào cả `itemCode` và `sap`, tên + ĐVT theo danh mục vay, dòng vay có `lcat: true`; có mặt hàng bán lẻ cùng mã thì nối `productId`.
+  - **"Mã thuốc" = mã OH** (trùng mã hàng ở Danh mục hàng): thuốc lấy từ danh mục vay ghi mã OH vào `itemCode`, `sap` chỉ ghi khi danh mục có cột Mã SAP khác mã OH (từ 10/12/2026; trước đó ghi luôn mã OH vào `sap` – file điều chuyển giờ bỏ qua giá trị đó), tên + ĐVT theo danh mục vay, dòng vay có `lcat: true`; có mặt hàng bán lẻ cùng mã thì nối `productId`.
   - Tạo mã vay: ô quét ghi "Quét mã QR hoặc nhập tên thuốc". Quét: `matchScan` (GTIN / DataMatrix / mã hàng) → nếu mặt hàng có trong danh mục vay thì dùng bản danh mục vay; không thì `VM.loanCat.scan` (đúng mã, hoặc mã ≥ 5 ký tự nằm trong chuỗi QR – lấy mã dài nhất). Gõ tên: gợi ý gộp thuốc danh mục vay (tag "Vay", `VM.loanCat.search` – tìm nhanh, VM.search trên 4.000 thuốc mất ~0,5 giây) + mặt hàng bán lẻ không có trong danh mục vay, xếp chung theo điểm. Quét lại cùng mã + cùng lô thì cộng dồn.
   - File điều chuyển SAP: dòng `lcat` giữ tên của danh mục vay; ĐVT không có trong Danh mục hàng thì **không** quy đổi (không bị chặn "Không quy đổi được"), có thì quy đổi như cũ.
 - **Sổ vay chỉ có 2 kho:** Y001 (Nhà thuốc) ↔ Y003 (Kho nội trú). `migrate()` tự xóa HO2 khỏi `settings.stores` của dữ liệu cũ.
@@ -441,7 +441,7 @@ seq{ VAY<yyyymmdd>, ORD<yyyymmdd>, demoLoanHist, demoQtDay, demoCat2, demoCat3 }
 - **File điều chuyển SAP** (Sổ vay → "File điều chuyển SAP"): mở hộp xem trước, rồi **Tải file Excel** hoặc **Copy để dán vào tool**.
   - Cột đúng thứ tự của tool điều chuyển, sheet `Sheet1`, dòng 1 là tiêu đề: `Mã SAP / Tên / Số lượng / Kho xuất / Kho nhận / LOT / DATE / plans / Funds center`. Không thêm cột nào khác.
   - **5 cột đầu phải chính xác:**
-    - Mã SAP lấy từ phiếu, nếu trống thì lấy từ danh mục;
+    - **Mã SAP thật, không bao giờ là mã OH** (10/12/2026, khoa yêu cầu; `sapOf(l)` trong `loans.js`): mã trên dòng vay nếu khác mã OH → cột Mã SAP của danh mục thuốc vay hiện tại → mã SAP ở Danh mục hàng. Không có → dòng bị chặn "Thiếu mã SAP (mới có mã OH …)". Trang chi tiết, Sửa thông số, Excel / in sổ vay hiện cùng mã này;
     - Số lượng là số **còn lại** (chưa gạch sổ);
     - Kho xuất / Kho nhận là mã kho (`from` / `to`).
   - Số lượng mặc định **quy đổi về ĐVT nhỏ nhất** theo hệ số trong danh mục, VD 2 Hộp × 100 = 200. Có thể chọn "ĐVT ghi trên phiếu".
@@ -618,6 +618,11 @@ Mức cảnh báo của `backup.status()`:
   - Giới hạn còn lại: dữ liệu nghiệp vụ trên máy (localStorage) không mã hóa – ai dùng được trình duyệt của máy đó vẫn đọc được bằng DevTools, và khi mất mạng sửa được số TK trên mã QR của máy đó (cần chạm vào máy: khóa màn hình 15 phút, kết thúc ca khi rời quầy). `api/sync` kiểm tra quyền theo loại bản ghi + các quy tắc ở §4 "Máy chủ kiểm tra từng bản ghi"; ngoài các quy tắc đó máy chủ vẫn tin nội dung bản ghi do máy đã đăng nhập gửi lên (VD người có quyền `loans` sửa được số lượng / lô của dòng vay chưa hủy, người có `invoices` sửa được hóa đơn chưa bàn giao – theo ý khoa, nhưng mọi lần sửa đều được máy chủ ghi tên người sửa + giá trị cũ → mới).
 
 ## 8. Nhật ký thay đổi
+
+### 10/12/2026 – File điều chuyển SAP lấy mã SAP, không lấy mã OH (nhánh `Duy`)
+
+- Trước đó dòng vay tạo từ danh mục thuốc vay không có cột Mã SAP mang `sap` = mã OH, và file điều chuyển xuất luôn mã OH. Giờ cột Mã SAP chỉ nhận mã SAP thật (xem §4 "File điều chuyển SAP"); dòng vay cũ tự lấy mã SAP từ danh mục hiện tại nếu đã có, không có thì bị chặn để bổ sung. Chỉ đổi `app/assets/js/modules/loans.js`, máy chủ không đổi.
+- Kiểm tra: `node --check`; logic chọn mã 5/5 trường hợp (dòng cũ sap = OH + danh mục có SAP → SAP; danh mục không có SAP → chặn; dược sĩ gõ SAP; mặt hàng bán lẻ có SAP; hàng ngoài danh mục). **Chưa chạy trên trình duyệt.**
 
 ### 10/12/2026 – Ô nhập giá: dấu . là hàng nghìn, dấu , là phần lẻ + số tiền bằng chữ (nhánh `Duy`)
 
